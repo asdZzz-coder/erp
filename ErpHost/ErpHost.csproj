@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>ErpSystem</AssemblyName>
+    <RootNamespace>Erp</RootNamespace>
+    <Version>0.1.0</Version>
+    <StartupObject>Erp.Program</StartupObject>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en;zh-Hant</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 網頁伺服器內建在程式裡，不需要另外安裝 IIS -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="ClosedXML" Version="0.105.1" />
+    <!-- 用 Windows 內建、微軟簽章的 winsqlite3.dll，不帶未簽章的原生 dll（智慧型應用程式控制會擋） -->
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+    <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+    <EmbeddedResource Include="wwwroot\*" LogicalName="www/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\app.ico" LogicalName="www/favicon.ico" />
+  </ItemGroup>
+
+</Project>

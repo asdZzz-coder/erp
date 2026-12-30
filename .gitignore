@@ -1,0 +1,13 @@
+.vs/
+bin/
+obj/
+*.user
+*.suo
+dist/
+publish/
+TestResults/
+# 資料庫與備份絕對不能進版控（repo 是公開的）
+*.db
+*.db-wal
+*.db-shm
+*.xlsx

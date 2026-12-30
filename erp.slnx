@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="ErpHost/ErpHost.csproj" />
+  <Project Path="ErpHost.Tests/ErpHost.Tests.csproj" />
+</Solution>

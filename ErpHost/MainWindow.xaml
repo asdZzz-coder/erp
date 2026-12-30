@@ -1,0 +1,72 @@
+<Window x:Class="Erp.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ERP 系統主機" Width="720" Height="760" MinWidth="560" MinHeight="480" WindowStartupLocation="CenterScreen"
+        FontFamily="Microsoft JhengHei UI" FontSize="14">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="22">
+            <TextBlock x:Name="StatusText" FontSize="22" FontWeight="Bold" Text="啟動中…" TextWrapping="Wrap"/>
+            <TextBlock x:Name="OnlineText" Margin="0,4,0,0" Opacity="0.75" TextWrapping="Wrap"/>
+
+            <StackPanel x:Name="SetupPanel" Margin="0,18,0,0" Visibility="Collapsed">
+                <TextBlock x:Name="SetupTitle" FontSize="16" FontWeight="SemiBold" Text="第一次使用：建立管理員帳號"/>
+                <TextBlock Margin="0,10,0,3" Text="帳號"/>
+                <TextBox x:Name="AdminName" AutomationProperties.Name="管理員帳號" MaxLength="50"/>
+                <TextBlock Margin="0,10,0,3" Text="姓名"/>
+                <TextBox x:Name="AdminDisplay" AutomationProperties.Name="管理員姓名" MaxLength="50"/>
+                <TextBlock Margin="0,10,0,3" Text="密碼（至少 8 個字）"/>
+                <PasswordBox x:Name="AdminPassword" AutomationProperties.Name="管理員密碼" MaxLength="200"/>
+                <TextBlock Margin="0,10,0,3" Text="再打一次密碼"/>
+                <PasswordBox x:Name="AdminAgain" AutomationProperties.Name="再打一次密碼" MaxLength="200"/>
+                <WrapPanel Margin="0,14,0,0">
+                    <Button x:Name="AdminSave" Content="儲存管理員" Padding="16,7" Click="AdminSave_Click"/>
+                    <Button x:Name="AdminCancel" Content="取消" Padding="16,7" Margin="8,0,0,0" Click="AdminCancel_Click"/>
+                </WrapPanel>
+            </StackPanel>
+
+            <TextBlock Margin="0,22,0,6" FontSize="16" FontWeight="SemiBold" Text="其他電腦的連線網址"/>
+            <TextBlock TextWrapping="Wrap" Opacity="0.75" Text="在同一個公司網路的電腦，用瀏覽器開啟下面的網址，不用安裝程式。"/>
+            <ItemsControl x:Name="UrlList" Margin="0,8,0,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel Margin="0,0,0,6">
+                            <Button DockPanel.Dock="Right" Content="複製" Padding="12,5" Tag="{Binding}" Click="Copy_Click"/>
+                            <TextBox Text="{Binding Mode=OneWay}" IsReadOnly="True" Margin="0,0,8,0" AutomationProperties.Name="連線網址"/>
+                        </DockPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <WrapPanel Margin="0,4,0,0">
+                <Button x:Name="OpenButton" Content="在這台電腦開啟" Padding="16,7" Click="Open_Click"/>
+                <Button x:Name="ResetButton" Content="重設管理員密碼" Padding="16,7" Margin="8,0,0,0" Click="Reset_Click"/>
+            </WrapPanel>
+            <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="其他電腦連不上時：Windows 第一次會問「是否允許存取網路」，請勾「私人網路」後允許；公司網路在 Windows 裡也要設成「私人網路」。"/>
+
+            <TextBlock Margin="0,24,0,6" FontSize="16" FontWeight="SemiBold" Text="備份"/>
+            <TextBlock x:Name="BackupText" TextWrapping="Wrap"/>
+            <WrapPanel Margin="0,10,0,0">
+                <Button x:Name="BackupButton" Content="立即備份" Padding="16,7" Click="Backup_Click"/>
+                <Button Content="開啟備份資料夾" Padding="16,7" Margin="8,0,0,0" Click="OpenBackup_Click"/>
+                <Button x:Name="RestoreButton" Content="從備份還原…" Padding="16,7" Margin="8,0,0,0" Click="Restore_Click"/>
+            </WrapPanel>
+            <TextBlock Margin="0,12,0,3" TextWrapping="Wrap" Text="第二個備份位置（建議設在隨身碟、NAS 或另一顆硬碟，主機壞掉時才救得回來）"/>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="清除" Padding="12,5" Margin="8,0,0,0" Click="ClearExtra_Click"/>
+                <Button DockPanel.Dock="Right" Content="選擇…" Padding="12,5" Margin="8,0,0,0" Click="PickExtra_Click"/>
+                <TextBox x:Name="ExtraBox" IsReadOnly="True" AutomationProperties.Name="第二個備份位置"/>
+            </DockPanel>
+
+            <TextBlock Margin="0,24,0,6" FontSize="16" FontWeight="SemiBold" Text="主機設定"/>
+            <CheckBox x:Name="AutoStartBox" Content="登入 Windows 時自動開啟" Click="AutoStart_Click"/>
+            <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Opacity="0.75" Text="這個程式開著時電腦不會自動睡眠（螢幕仍會關）。關閉這個視窗，所有人就會連不上。"/>
+            <WrapPanel Margin="0,12,0,0">
+                <TextBlock Text="連接埠" VerticalAlignment="Center"/>
+                <TextBox x:Name="PortBox" Width="90" Margin="8,0" AutomationProperties.Name="連接埠" MaxLength="5"/>
+                <Button Content="套用" Padding="14,5" Click="Port_Click"/>
+            </WrapPanel>
+            <WrapPanel Margin="0,22,0,0">
+                <TextBlock x:Name="VersionText" VerticalAlignment="Center" Opacity="0.75"/>
+                <Button x:Name="UpdateButton" Content="檢查更新" Padding="12,5" Margin="12,0,0,0" Click="Update_Click"/>
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

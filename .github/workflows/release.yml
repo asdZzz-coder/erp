@@ -1,0 +1,41 @@
+name: Release
+
+# 推送 v* 標籤（例如 v0.1.0）就會自動測試、打包並發佈到 GitHub Releases，
+# 之後可以從「APP 啟動器」下載和更新。
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # 自動測試沒過就不發佈
+      - name: Test
+        run: dotnet test ErpHost.Tests/ErpHost.Tests.csproj
+
+      # 自帶執行環境，主機不用另外裝 .NET
+      - name: Publish
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          dotnet publish ErpHost/ErpHost.csproj -c Release -r win-x64 --self-contained -p:Version=$version -o publish/ErpSystem
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path publish/ErpSystem/ErpSystem.exe)) { throw 'missing ErpSystem.exe' }
+          Compress-Archive -Path publish/ErpSystem -DestinationPath ErpSystem.zip
+
+      - name: Upload to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${{ github.ref_name }}" ErpSystem.zip --title "${{ github.ref_name }}" --notes "從「APP 啟動器」安裝或更新。只需要裝在當主機的那台電腦，其他電腦用瀏覽器連線。"
