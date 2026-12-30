@@ -1,7 +1,7 @@
 name: Release
 
 # 推送 v* 標籤（例如 v0.1.0）就會自動測試、打包並發佈到 GitHub Releases，
-# 之後可以從「APP 啟動器」下載和更新。
+# 主機從 Releases 頁面下載 ErpSystem.zip，解壓縮後直接執行。
 on:
   push:
     tags:
@@ -38,4 +38,4 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${{ github.ref_name }}" ErpSystem.zip --title "${{ github.ref_name }}" --notes "從「APP 啟動器」安裝或更新。只需要裝在當主機的那台電腦，其他電腦用瀏覽器連線。"
+        run: gh release create "${{ github.ref_name }}" ErpSystem.zip --title "${{ github.ref_name }}" --notes "只需要放在當主機的那台電腦：下載 ErpSystem.zip，整個解壓縮後執行 ErpSystem.exe。更新時先關閉程式，再把檔案覆蓋到原本的資料夾。其他電腦用瀏覽器連線。"

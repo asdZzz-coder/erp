@@ -109,13 +109,8 @@ public class ImportBackupTests : Fixture
         Assert.All(drop, f => Assert.False(File.Exists(f), f));
     }
 
-    [Fact]
-    public void 從啟動器開啟的判斷()
-    {
-        var app = Path.Combine(Dir, "erpsystem", "v1.0.0", "app");
-        Directory.CreateDirectory(app);
-        Assert.False(UpdateService.FindLauncherMarker(app));
-        File.WriteAllText(Path.Combine(Dir, "erpsystem", "v1.0.0", ".launcher.json"), "{}");
-        Assert.True(UpdateService.FindLauncherMarker(app));
-    }
+    [Theory]
+    [InlineData("v0.2.0", "0.2.0")] [InlineData("v1.0", "1.0.0")] [InlineData("v0.1.10", "0.1.10")]
+    [InlineData("v0.1.2", null)] [InlineData("v0.1.0", null)] [InlineData("beta", null)] [InlineData(null, null)]
+    public void 判斷有沒有新版(string? tag, string? expected) => Assert.Equal(expected, UpdateService.Newer(tag, new Version(0, 1, 2))?.ToString());
 }

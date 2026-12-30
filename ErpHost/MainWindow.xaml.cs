@@ -231,7 +231,7 @@ public partial class MainWindow : Window
         using var k = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
         var on = k?.GetValue(RunName) is string;
         AutoStartBox.IsChecked = on;
-        // 啟動器更新後 exe 會換資料夾，每次開啟都更新成目前的位置
+        // 程式資料夾可能被搬動過，每次開啟都更新成目前的位置
         if (on && _update.IsRelease) k!.SetValue(RunName, $"\"{Environment.ProcessPath}\"");
     }
 
@@ -245,8 +245,13 @@ public partial class MainWindow : Window
     private async void Update_Click(object sender, RoutedEventArgs e) => await Do(async () =>
     {
         var v = await _update.CheckAsync();
-        MessageBox.Show(this, v is not null ? $"有新版 v{v}。\n\n請先關閉這個程式，到「APP 啟動器」按「更新到 v{v}」，更新後從啟動器開啟新版。資料不會受影響。"
-            : _update.IsRelease ? "已經是最新版。" : "這是開發版，不檢查更新。", "檢查更新");
+        if (v is null)
+        {
+            MessageBox.Show(this, _update.IsRelease ? "已經是最新版。" : "這是開發版，不檢查更新。", "檢查更新");
+            return;
+        }
+        if (MessageBox.Show(this, $"有新版 v{v}，要開啟下載頁嗎？\n\n下載 ErpSystem.zip 後，先關閉這個程式，再把解壓縮的檔案覆蓋到原本的資料夾，重新開啟就完成更新。資料不會受影響。",
+                "檢查更新", MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes) Shell(UpdateService.DownloadPage);
     });
 
     protected override async void OnClosing(CancelEventArgs e)
