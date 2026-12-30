@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Erp.Core;
+using Erp.Data;
 using Erp.Web;
 
 namespace Erp.Tests;
@@ -17,7 +18,7 @@ public class ServerTests : Fixture, IAsyncLifetime
         await _server.StartAsync(0, loopbackOnly: true);
         Db.Write(t =>
         {
-            Accounts.SetupAdmin(t, "boss", "老闆", "boss-pass-1");
+            Accounts.Save(t, Admin, new UserIn(null, "boss", "老闆", "boss-pass-1", true, false, false));
             Accounts.Save(t, Admin, new UserIn(null, "wh", "倉管", "wh-pass-123", false, false, true));
         });
     }
@@ -90,6 +91,41 @@ public class ServerTests : Fixture, IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/items", new { partNo = "Y", name = "Y" })).StatusCode);
         Assert.Empty(Db.Read(t => Master.Items(t, null, null, false, true, false)));
         Assert.False(File.Exists(Path.Combine(Dir, "error.log")));
+    }
+
+    [Fact]
+    public async Task 只有管理員能建立帳號和改權限()
+    {
+        Db.Write(t => Accounts.Save(t, Admin, new UserIn(null, "buy", "採購", "buy-pass-123", false, true, false)));
+        Db.Write(t => Accounts.Save(t, Admin, new UserIn(null, "staff2", "一般", "staff-pass-1", false, false, false)));
+        long Count() => Db.Read(t => t.Long("SELECT count(*) FROM users"));
+        var before = Count();
+        foreach (var (name, pw) in new[] { ("wh", "wh-pass-123"), ("buy", "buy-pass-123"), ("staff2", "staff-pass-1") })
+        {
+            using var c = await Login(name, pw);
+            var id = Db.Read(t => t.Long("SELECT id FROM users WHERE username=$1", name));
+            Assert.Equal(HttpStatusCode.Forbidden, (await c.PostAsJsonAsync("/api/users", new { username = "new-" + name, display = "新", password = "new-pass-123", active = true })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await c.PostAsJsonAsync("/api/users", new { id, username = name, display = name, admin = true, active = true })).StatusCode);
+            Assert.Equal(0, Db.Read(t => t.Long("SELECT is_admin FROM users WHERE id=$1", id)));
+        }
+        Assert.Equal(before, Count());
+        using var boss = await Login("boss", "boss-pass-1");
+        Assert.Equal(HttpStatusCode.OK, (await boss.PostAsJsonAsync("/api/users", new { username = "newbie", display = "新人", password = "new-pass-123", stock = true, active = true })).StatusCode);
+        Assert.Equal(1, Db.Read(t => t.Long("SELECT is_stock FROM users WHERE username='newbie'")));
+    }
+
+    [Fact]
+    public async Task 主機視窗只能重設現有管理員的密碼()
+    {
+        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.SetupAdmin(t, "stranger", "外人", "stranger-1"); return 0; }));
+        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.SetupAdmin(t, "wh", "倉管", "stranger-1"); return 0; }));
+        Assert.Equal(0, Db.Read(t => t.Long("SELECT count(*) FROM users WHERE username='stranger' OR (username='wh' AND is_admin=1)")));
+        using (await Login("wh", "wh-pass-123")) { } // 密碼沒有被改掉
+        Db.Write(t => { Accounts.SetupAdmin(t, "boss", null, "boss-new-22"); return 0; });
+        using (await Login("boss", "boss-new-22")) { }
+        Db.Write(t => { t.Exec("UPDATE users SET is_admin=0"); return 0; });
+        Db.Write(t => { Accounts.SetupAdmin(t, "first", "第一位", "first-pass-1"); return 0; }); // 沒有管理員時才能建立
+        using (await Login("first", "first-pass-1")) { }
     }
 
     [Fact]

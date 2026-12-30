@@ -127,13 +127,14 @@ public partial class MainWindow : Window
 
     private void ShowSetup(bool first)
     {
-        SetupTitle.Text = first ? "第一次使用：建立管理員帳號" : "重設管理員（帳號已存在就重設密碼，不存在就新增一個管理員）";
+        SetupTitle.Text = first ? "第一次使用：建立管理員帳號" : "重設管理員密碼（只能重設現有的管理員）";
+        AdminDisplayRow.Visibility = first ? Visibility.Visible : Visibility.Collapsed;
         AdminCancel.Visibility = first ? Visibility.Collapsed : Visibility.Visible;
         SetupPanel.Visibility = Visibility.Visible;
         AdminName.Focus();
     }
 
-    private void Reset_Click(object sender, RoutedEventArgs e) => ShowSetup(false);
+    private void Reset_Click(object sender, RoutedEventArgs e) => ShowSetup(!_db.Read(Accounts.HasAdmin));
 
     private void AdminCancel_Click(object sender, RoutedEventArgs e) => HideSetup();
 
@@ -148,9 +149,10 @@ public partial class MainWindow : Window
     {
         if (AdminPassword.Password != AdminAgain.Password) throw new Oops("兩次打的密碼不一樣。");
         string n = AdminName.Text, d = AdminDisplay.Text, p = AdminPassword.Password;
+        var first = AdminDisplayRow.Visibility == Visibility.Visible;
         await Task.Run(() => _db.Write(t => Accounts.SetupAdmin(t, n, d, p)));
         HideSetup();
-        MessageBox.Show(this, "管理員已儲存。接著按「在這台電腦開啟」登入，到「管理」新增其他人的帳號。", "ERP 系統");
+        MessageBox.Show(this, first ? "管理員已建立。接著按「在這台電腦開啟」登入，到「管理 → 帳號」新增其他人的帳號。" : "管理員密碼已重設，請用新密碼登入。", "ERP 系統");
     });
 
     // ---------- 連線 ----------

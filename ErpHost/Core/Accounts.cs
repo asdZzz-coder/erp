@@ -99,12 +99,23 @@ public static class Accounts
         });
     }
 
-    /// <summary>在主機視窗上建立管理員，或忘記密碼時重設（能操作主機的人才做得到）。</summary>
+    /// <summary>
+    /// 主機視窗用，不必登入。還沒有管理員時建立第一個；已經有管理員後只能重設現有管理員的密碼，
+    /// 不能新增帳號或提高權限，那些只有管理員登入後才能做。
+    /// </summary>
     public static void SetupAdmin(Tx t, string? username, string? display, string? password)
     {
         var name = Check.Must(username, "帳號", 50);
         CheckPassword(password);
         var row = t.One("SELECT * FROM users WHERE username=$1", name);
+        if (HasAdmin(t))
+        {
+            if (row is null || row.L("is_admin") != 1 || row.L("active") != 1)
+                throw new Oops($"「{name}」不是啟用中的管理員。這裡只能重設管理員的密碼；新增帳號或改權限，請管理員登入後到「管理 → 帳號」。");
+            SetPassword(t, row.L("id"), password!);
+            t.Log(User.System, "修改帳號", name, "在主機上重設管理員密碼");
+            return;
+        }
         if (row is null)
         {
             t.Insert("INSERT INTO users(username,display,pw_hash,is_admin) VALUES($1,$2,$3,1)", name, Check.Must(display, "姓名", 50), Hash(password!));
@@ -113,7 +124,7 @@ public static class Accounts
         }
         t.Exec("UPDATE users SET is_admin=1,active=1 WHERE id=$1", row.L("id"));
         SetPassword(t, row.L("id"), password!);
-        t.Log(User.System, "修改帳號", name, "在主機上重設為管理員並重設密碼");
+        t.Log(User.System, "修改帳號", name, "在主機上設為管理員並重設密碼");
     }
 
     private static void SetPassword(Tx t, long id, string password)
