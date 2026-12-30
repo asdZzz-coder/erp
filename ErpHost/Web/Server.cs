@@ -20,7 +20,7 @@ public record ActionIn(string? Action, string? Reason);
 public record CompanyIn(string? Name, string? TaxId, string? Phone, string? Address);
 
 /// <summary>
-/// 給公司內其他電腦用瀏覽器連線的伺服器。只接受區域網路與本機的連線。
+/// 給公司內其他電腦用 APP 或瀏覽器連線的伺服器。只接受區域網路與本機的連線。
 /// 每個請求都在伺服器端檢查登入與權限，畫面上藏起來的按鈕不算數。
 /// </summary>
 public sealed class Server(Db db, string logFile) : IAsyncDisposable
@@ -194,6 +194,9 @@ public sealed class Server(Db db, string logFile) : IAsyncDisposable
 
         static object Id(long id) => new { id };
 
+        // 使用者的 APP 用來確認這個網址真的是 ERP 主機，不用登入
+        Map("GET", "/hello", _ => Task.FromResult<object?>(new { id = Discovery.HostId(db), name = Environment.MachineName }));
+
         // ----- 登入 -----
         Map("POST", "/login", async c =>
         {
@@ -223,7 +226,7 @@ public sealed class Server(Db db, string logFile) : IAsyncDisposable
         {
             id = r.User.Id, username = r.User.Username, display = r.User.Display, admin = r.User.Admin,
             buy = r.User.CanBuy, stock = r.User.CanStock, master = r.User.CanEditMaster, cost = r.User.CanSeeCost,
-            today = Tx.Today, company = Company(t),
+            today = Tx.Today, company = Company(t), defaultPassword = t.Long("SELECT pw_default FROM users WHERE id=$1", r.User.Id) == 1,
         });
 
         // ----- 查詢 -----

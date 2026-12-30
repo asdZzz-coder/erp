@@ -77,6 +77,8 @@ public static class Schema
         CREATE INDEX ix_po_lines_item ON po_lines(item_id);
         CREATE INDEX ix_po_lines_req ON po_lines(req_line_id);
         """,
+        // 0.2.0：還在用預設密碼的帳號，登入後要提醒
+        "ALTER TABLE users ADD COLUMN pw_default INTEGER NOT NULL DEFAULT 0",
     };
 
     public static int Latest => Steps.Length;

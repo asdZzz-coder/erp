@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Erp.Client;
 using Erp.Core;
 using Erp.Data;
 using Erp.Web;
@@ -117,16 +118,72 @@ public class ServerTests : Fixture, IAsyncLifetime
     [Fact]
     public async Task 主機視窗只能重設現有管理員的密碼()
     {
-        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.SetupAdmin(t, "stranger", "外人", "stranger-1"); return 0; }));
-        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.SetupAdmin(t, "wh", "倉管", "stranger-1"); return 0; }));
+        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.ResetAdmin(t, "stranger", "stranger-1"); return 0; }));
+        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.ResetAdmin(t, "wh", "stranger-1"); return 0; }));
         Assert.Equal(0, Db.Read(t => t.Long("SELECT count(*) FROM users WHERE username='stranger' OR (username='wh' AND is_admin=1)")));
         using (await Login("wh", "wh-pass-123")) { } // 密碼沒有被改掉
-        Db.Write(t => { Accounts.SetupAdmin(t, "boss", null, "boss-new-22"); return 0; });
+        Db.Write(t => { Accounts.ResetAdmin(t, "boss", "boss-new-22"); return 0; });
         using (await Login("boss", "boss-new-22")) { }
-        Db.Write(t => { t.Exec("UPDATE users SET is_admin=0"); return 0; });
-        Db.Write(t => { Accounts.SetupAdmin(t, "first", "第一位", "first-pass-1"); return 0; }); // 沒有管理員時才能建立
-        using (await Login("first", "first-pass-1")) { }
     }
+
+    [Fact]
+    public async Task 預設管理員_只在沒有管理員時建立_換密碼後不再提醒()
+    {
+        Assert.False(Db.Write(Accounts.EnsureAdmin)); // 已經有管理員：不會多開一個預設密碼的帳號
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Client().PostAsJsonAsync("/api/login", new { username = "admin", password = "1234" })).StatusCode);
+        Db.Write(t => { t.Exec("UPDATE users SET is_admin=0"); return 0; });
+        Assert.True(Db.Write(Accounts.EnsureAdmin));
+        Assert.False(Db.Write(Accounts.EnsureAdmin));
+        using var c = await Login("admin", "1234");
+        async Task<JsonElement> Me() => await c.GetFromJsonAsync<JsonElement>("/api/me");
+        Assert.True((await Me()).GetProperty("admin").GetBoolean());
+        Assert.True((await Me()).GetProperty("defaultPassword").GetBoolean());
+        (await c.PostAsJsonAsync("/api/password", new { old = "1234", password = "my-own-pass" })).EnsureSuccessStatusCode();
+        Assert.False((await Me()).GetProperty("defaultPassword").GetBoolean());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Client().PostAsJsonAsync("/api/login", new { username = "admin", password = "1234" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task 每個人都能改自己的密碼_但要先打對目前的()
+    {
+        using var c = await Login("wh", "wh-pass-123");
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/password", new { old = "錯", password = "wh-new-pass" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/password", new { old = "wh-pass-123", password = "短" })).StatusCode);
+        (await c.PostAsJsonAsync("/api/password", new { old = "wh-pass-123", password = "wh-new-pass" })).EnsureSuccessStatusCode();
+        using (await Login("wh", "wh-new-pass")) { }
+    }
+
+    [Fact]
+    public async Task APP會自動找到主機()
+    {
+        var id = Discovery.HostId(Db);
+        Assert.Equal(id, Discovery.HostId(Db));
+        int udp;
+        using (var s = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0))) udp = ((IPEndPoint)s.Client.LocalEndPoint!).Port;
+        using (Discovery.Start(id, _server.Port, loopbackOnly: true, udpPort: udp))
+        {
+            var h = Assert.Single(await HostFinder.SearchAsync(udp, 400));
+            Assert.Equal((id, $"http://127.0.0.1:{_server.Port}"), (h.Id, h.Url));
+            Assert.Equal(h, await HostFinder.ProbeAsync(h.Url));
+        }
+        Assert.Empty(await HostFinder.SearchAsync(udp, 200));
+        Assert.Null(await HostFinder.ProbeAsync("http://127.0.0.1:1"));
+    }
+
+    [Fact]
+    public void APP不會自動連到別台主機()
+    {
+        HostInfo a = new("a", "A", "http://10.0.0.1:5080"), moved = a with { Url = "http://10.0.0.9:5080" }, b = new("b", "B", "http://10.0.0.2:5080");
+        Assert.Equal(a, HostFinder.Pick(null, [a]));
+        Assert.Null(HostFinder.Pick(null, [a, b]));
+        Assert.Equal(moved, HostFinder.Pick(a, [b, moved]));
+        Assert.Null(HostFinder.Pick(a, [b]));
+    }
+
+    [Theory]
+    [InlineData("192.168.1.10", "http://192.168.1.10:5080")] [InlineData(" http://192.168.1.10:5081/ ", "http://192.168.1.10:5081")] [InlineData("ERP-PC:80", "http://erp-pc:80")]
+    [InlineData("", null)] [InlineData("https://192.168.1.10", null)] [InlineData("a b", null)] [InlineData("file:///c:/x", null)]
+    public void 主機網址(string text, string? url) => Assert.Equal(url, HostFinder.ParseAddress(text));
 
     [Fact]
     public async Task 重設密碼或停用會登出()

@@ -1,19 +1,17 @@
 <Window x:Class="Erp.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ERP 系統主機" Width="720" Height="760" MinWidth="560" MinHeight="480" WindowStartupLocation="CenterScreen"
+        Title="ERP 主機" Width="720" Height="760" MinWidth="560" MinHeight="480" WindowStartupLocation="CenterScreen"
         FontFamily="Microsoft JhengHei UI" FontSize="14">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="22">
             <TextBlock x:Name="StatusText" FontSize="22" FontWeight="Bold" Text="啟動中…" TextWrapping="Wrap"/>
             <TextBlock x:Name="OnlineText" Margin="0,4,0,0" Opacity="0.75" TextWrapping="Wrap"/>
 
+            <TextBlock x:Name="DefaultText" Margin="0,14,0,0" Foreground="#B45309" FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed"/>
+
             <StackPanel x:Name="SetupPanel" Margin="0,18,0,0" Visibility="Collapsed">
-                <TextBlock x:Name="SetupTitle" FontSize="16" FontWeight="SemiBold" Text="第一次使用：建立管理員帳號"/>
+                <TextBlock FontSize="16" FontWeight="SemiBold" Text="重設管理員密碼（只能重設現有的管理員）" TextWrapping="Wrap"/>
                 <TextBlock Margin="0,10,0,3" Text="帳號"/>
                 <TextBox x:Name="AdminName" AutomationProperties.Name="管理員帳號" MaxLength="50"/>
-                <StackPanel x:Name="AdminDisplayRow">
-                    <TextBlock Margin="0,10,0,3" Text="姓名"/>
-                    <TextBox x:Name="AdminDisplay" AutomationProperties.Name="管理員姓名" MaxLength="50"/>
-                </StackPanel>
                 <TextBlock Margin="0,10,0,3" Text="密碼（至少 8 個字）"/>
                 <PasswordBox x:Name="AdminPassword" AutomationProperties.Name="管理員密碼" MaxLength="200"/>
                 <TextBlock Margin="0,10,0,3" Text="再打一次密碼"/>
@@ -24,8 +22,8 @@
                 </WrapPanel>
             </StackPanel>
 
-            <TextBlock Margin="0,22,0,6" FontSize="16" FontWeight="SemiBold" Text="其他電腦的連線網址"/>
-            <TextBlock TextWrapping="Wrap" Opacity="0.75" Text="在同一個公司網路的電腦，用瀏覽器開啟下面的網址，不用安裝程式。"/>
+            <TextBlock Margin="0,22,0,6" FontSize="16" FontWeight="SemiBold" Text="給使用者連線"/>
+            <TextBlock TextWrapping="Wrap" Opacity="0.75" Text="使用者打開「ERP 系統」APP 就會自動找到這台主機。沒有裝 APP，或 APP 找不到主機時，用下面的網址。"/>
             <ItemsControl x:Name="UrlList" Margin="0,8,0,0">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -37,7 +35,7 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
             <WrapPanel Margin="0,4,0,0">
-                <Button x:Name="OpenButton" Content="在這台電腦開啟" Padding="16,7" Click="Open_Click"/>
+                <Button x:Name="OpenButton" Content="用瀏覽器開啟" Padding="16,7" Click="Open_Click"/>
                 <Button x:Name="ResetButton" Content="重設管理員密碼" Padding="16,7" Margin="8,0,0,0" Click="Reset_Click"/>
             </WrapPanel>
             <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" Opacity="0.75"

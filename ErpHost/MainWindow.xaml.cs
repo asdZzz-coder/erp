@@ -14,7 +14,7 @@ using Microsoft.Win32;
 
 namespace Erp;
 
-/// <summary>主機視窗：啟動伺服器、顯示連線網址、建立管理員、備份與還原。日常作業都在瀏覽器裡做。</summary>
+/// <summary>主機視窗：啟動伺服器、顯示連線網址、重設管理員密碼、備份與還原。日常作業都在使用者的 APP（ErpClient）裡做。</summary>
 public partial class MainWindow : Window
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "ErpSystem";
@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private readonly Backup _backup;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(10) };
     private Server? _server;
+    private Discovery? _discovery;
     private DateTime _nextBackupCheck;
     private bool _busy, _closing;
 
@@ -34,7 +35,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _backup = new Backup(_db, Path.Combine(AppSettings.DataDirectory, "backup"), () => _settings.ExtraBackupDir);
-        Title = $"ERP 系統主機（{_update.CurrentVersion}）";
+        Title = $"ERP 主機（{_update.CurrentVersion}）";
         VersionText.Text = "版本：" + _update.CurrentVersion;
         PortBox.Text = _settings.Port.ToString();
         ExtraBox.Text = _settings.ExtraBackupDir;
@@ -54,15 +55,19 @@ public partial class MainWindow : Window
                 // 新版要改資料表時，先留一份升級前的資料
                 if (File.Exists(_db.Path) && _db.Read(t => t.Long("PRAGMA user_version")) is > 0 and var v && v < Schema.Latest) _backup.Now("before-upgrade");
                 _db.Init();
+                _db.Write(t => { Accounts.EnsureAdmin(t); });
             });
             // ERP_LOOPBACK=1：只給本機連（開發測試用，不會觸發防火牆詢問）
+            var loopback = Environment.GetEnvironmentVariable("ERP_LOOPBACK") == "1";
             var s = new Server(_db, Path.Combine(AppSettings.DataDirectory, "error.log"));
-            try { await s.StartAsync(_settings.Port, loopbackOnly: Environment.GetEnvironmentVariable("ERP_LOOPBACK") == "1"); }
+            try { await s.StartAsync(_settings.Port, loopback); }
             catch { await s.DisposeAsync(); throw; }
             _server = s;
             SetThreadExecutionState(0x80000000 | 0x00000001); // 執行中不要自動睡眠
             StatusText.Text = "運作中";
-            if (!_db.Read(Accounts.HasAdmin)) ShowSetup(true);
+            // 自動尋找用的連接埠被占用時，主機照常運作，使用者改用網址連線
+            try { _discovery = Discovery.Start(Discovery.HostId(_db), s.Port, loopback); }
+            catch (SocketException) { StatusText.Text = "運作中（APP 無法自動找到這台主機，請讓使用者輸入下面的網址）"; }
         }
         catch (Exception e)
         {
@@ -78,6 +83,8 @@ public partial class MainWindow : Window
     private async Task StopAsync()
     {
         _timer.Stop();
+        _discovery?.Dispose();
+        _discovery = null;
         if (_server is { } s) { _server = null; await s.DisposeAsync(); }
         SetThreadExecutionState(0x80000000);
     }
@@ -86,6 +93,7 @@ public partial class MainWindow : Window
     {
         if (_server is null || _busy) return;
         var names = _server.Online;
+        ShowDefault();
         OnlineText.Text = names.Count > 0 ? "最近 5 分鐘使用中：" + string.Join("、", names) : "目前沒有人在使用";
         if (DateTime.Now < _nextBackupCheck) return;
         _nextBackupCheck = DateTime.Now.AddMinutes(10);
@@ -108,6 +116,14 @@ public partial class MainWindow : Window
         if (UrlList.ItemsSource is not List<string> old || !old.SequenceEqual(urls)) UrlList.ItemsSource = urls;
     }
 
+    /// <summary>還在用預設密碼時一直提醒，換掉後就消失。</summary>
+    private void ShowDefault()
+    {
+        var on = _db.Read(t => t.Long("SELECT count(*) FROM users WHERE pw_default=1 AND active=1")) > 0;
+        DefaultText.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (on) DefaultText.Text = $"⚠ 管理員還在用預設密碼（帳號 {Accounts.DefaultAdmin}，密碼 {Accounts.DefaultPassword}）。請登入後按左下角的「修改密碼」更換。";
+    }
+
     private void ShowBackup() =>
         BackupText.Text = (_backup.Last is { } t ? $"最近一次：{t:yyyy/MM/dd HH:mm}。" : "還沒有備份。") + "每天自動備份，保留 30 天，加上最近一年每月一份。"
             + (_backup.LastError is { } e ? "\n⚠ " + e : _settings.ExtraBackupDir.Length == 0 ? "\n⚠ 還沒有設定第二個備份位置，目前只備份在這台電腦上。" : "");
@@ -119,22 +135,17 @@ public partial class MainWindow : Window
         _busy = true;
         IsEnabled = false;
         try { await f(); }
-        catch (Exception e) { MessageBox.Show(this, e.Message, "ERP 系統", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception e) { MessageBox.Show(this, e.Message, "ERP 主機", MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally { _busy = false; IsEnabled = true; }
     }
 
     // ---------- 管理員 ----------
 
-    private void ShowSetup(bool first)
+    private void Reset_Click(object sender, RoutedEventArgs e)
     {
-        SetupTitle.Text = first ? "第一次使用：建立管理員帳號" : "重設管理員密碼（只能重設現有的管理員）";
-        AdminDisplayRow.Visibility = first ? Visibility.Visible : Visibility.Collapsed;
-        AdminCancel.Visibility = first ? Visibility.Collapsed : Visibility.Visible;
         SetupPanel.Visibility = Visibility.Visible;
         AdminName.Focus();
     }
-
-    private void Reset_Click(object sender, RoutedEventArgs e) => ShowSetup(!_db.Read(Accounts.HasAdmin));
 
     private void AdminCancel_Click(object sender, RoutedEventArgs e) => HideSetup();
 
@@ -148,11 +159,11 @@ public partial class MainWindow : Window
     private async void AdminSave_Click(object sender, RoutedEventArgs e) => await Do(async () =>
     {
         if (AdminPassword.Password != AdminAgain.Password) throw new Oops("兩次打的密碼不一樣。");
-        string n = AdminName.Text, d = AdminDisplay.Text, p = AdminPassword.Password;
-        var first = AdminDisplayRow.Visibility == Visibility.Visible;
-        await Task.Run(() => _db.Write(t => Accounts.SetupAdmin(t, n, d, p)));
+        string n = AdminName.Text, p = AdminPassword.Password;
+        await Task.Run(() => _db.Write(t => Accounts.ResetAdmin(t, n, p)));
         HideSetup();
-        MessageBox.Show(this, first ? "管理員已建立。接著按「在這台電腦開啟」登入，到「管理 → 帳號」新增其他人的帳號。" : "管理員密碼已重設，請用新密碼登入。", "ERP 系統");
+        ShowDefault();
+        MessageBox.Show(this, "管理員密碼已重設，請用新密碼登入。", "ERP 主機");
     });
 
     // ---------- 連線 ----------
@@ -222,7 +233,7 @@ public partial class MainWindow : Window
             await StopAsync();
             try { await Task.Run(() => _backup.Restore(d.FileName)); }
             finally { await StartAsync(); }
-            MessageBox.Show(this, "已還原。", "ERP 系統");
+            MessageBox.Show(this, "已還原。", "ERP 主機");
         });
     }
 
@@ -252,7 +263,7 @@ public partial class MainWindow : Window
             MessageBox.Show(this, _update.IsRelease ? "已經是最新版。" : "這是開發版，不檢查更新。", "檢查更新");
             return;
         }
-        if (MessageBox.Show(this, $"有新版 v{v}，要開啟下載頁嗎？\n\n下載 ErpSystem.zip 後，先關閉這個程式，再把解壓縮的檔案覆蓋到原本的資料夾，重新開啟就完成更新。資料不會受影響。",
+        if (MessageBox.Show(this, $"有新版 v{v}，要開啟下載頁嗎？\n\n下載主機用的 ErpHost.zip 後，先關閉這個程式，再把解壓縮的檔案覆蓋到原本的資料夾，重新開啟就完成更新。資料不會受影響。",
                 "檢查更新", MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes) Shell(UpdateService.DownloadPage);
     });
 
@@ -262,7 +273,7 @@ public partial class MainWindow : Window
         if (_closing || _server is null) return;
         e.Cancel = true;
         if (_busy) return;
-        if (MessageBox.Show(this, "關閉後，其他電腦就會連不上 ERP。確定要關閉嗎？\n\n只是不想看到視窗的話，按最小化就好。", "ERP 系統", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(this, "關閉後，其他電腦就會連不上 ERP。確定要關閉嗎？\n\n只是不想看到視窗的話，按最小化就好。", "ERP 主機", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         _closing = true;
         IsEnabled = false;
         await StopAsync();

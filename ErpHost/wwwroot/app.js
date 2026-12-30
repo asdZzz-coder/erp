@@ -212,22 +212,25 @@ function showLogin(msg) {
   document.getElementById('app').replaceChildren(h('div', { class: 'login' }, h('form', {
     class: 'card', onsubmit: async e => {
       e.preventDefault(); b.disabled = true; err.textContent = '';
-      try { await api('/login', { username: u.value, password: p.value }); await start(); } catch (x) { err.textContent = x.message; p.select(); } finally { b.disabled = false; }
+      try { await api('/login', { username: u.value, password: p.value }); await start(); if (me?.defaultPassword) changePassword(); } catch (x) { err.textContent = x.message; p.select(); } finally { b.disabled = false; }
     },
   }, h('h1', {}, 'ERP 系統'), h('label', {}, '帳號', u), h('label', {}, '密碼', p), err, b)));
   u.focus();
 }
 
+/** 每個人都可以改自己的密碼。 */
+function changePassword() {
+  const f = fields([['old', '目前的密碼', { type: 'password', auto: 'current-password', wide: true }], ['password', '新密碼（至少 8 個字）', { type: 'password', auto: 'new-password', wide: true }], ['again', '再打一次新密碼', { type: 'password', auto: 'new-password', wide: true }]]);
+  const body = me.defaultPassword ? h('div', {}, h('div', { class: 'note' }, '現在用的是預設密碼，公司裡知道的人都能用管理員登入，請先換成自己的密碼。'), f.el) : f.el;
+  modal('修改密碼', body, [['儲存', async () => { const v = f.read(); if (v.password !== v.again) throw new InputError('兩次打的新密碼不一樣。'); await api('/password', v); toast('密碼已修改'); if (me.defaultPassword) { me.defaultPassword = false; document.getElementById('pw-note')?.remove(); } }]]);
+}
+
 function shell() {
-  const change = () => {
-    const f = fields([['old', '目前的密碼', { type: 'password', auto: 'current-password', wide: true }], ['password', '新密碼（至少 8 個字）', { type: 'password', auto: 'new-password', wide: true }], ['again', '再打一次新密碼', { type: 'password', auto: 'new-password', wide: true }]]);
-    modal('修改密碼', f.el, [['儲存', async () => { const v = f.read(); if (v.password !== v.again) throw new InputError('兩次打的新密碼不一樣。'); await api('/password', v); toast('密碼已修改'); }]]);
-  };
   document.getElementById('app').replaceChildren(h('div', { class: 'shell' },
     h('nav', { class: 'side' }, h('div', { class: 'brand' }, 'ERP 系統', me.company.name && h('div', { class: 'mute sm' }, me.company.name)), NAV.filter(n => !n[2] || n[2]()).map(([k, t]) => h('a', { href: '#/' + k, 'data-k': k }, t)),
-      h('div', { class: 'who' }, me.display, h('br'), h('button', { class: 'mini', onclick: change }, '改密碼'),
+      h('div', { class: 'who' }, me.display, h('br'), h('button', { class: 'mini', onclick: changePassword }, '修改密碼'),
         btn('登出', async () => { if (dirty && !confirm('還沒儲存的內容會不見，確定要登出嗎？')) return; await api('/logout', {}); me = null; dirty = false; showLogin(); }, 'mini'))),
-    h('main', { id: 'main' })));
+    h('div', {}, me.defaultPassword && h('div', { id: 'pw-note', class: 'note no-print top' }, '管理員還在用預設密碼，請盡快更換。 ', btn('修改密碼', changePassword, 'mini')), h('main', { id: 'main' }))));
 }
 
 let currentHash = '', navSeq = 0;

@@ -27,7 +27,7 @@ public class UpdateService
     {
         if (!IsRelease) return null;
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("ErpSystem-Updater");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("ErpHost-Updater");
         using var resp = await http.GetAsync(LatestUrl);
         if (resp.StatusCode == HttpStatusCode.NotFound) return null;
         resp.EnsureSuccessStatusCode();

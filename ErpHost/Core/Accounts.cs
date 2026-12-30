@@ -8,6 +8,7 @@ namespace Erp.Core;
 public static class Accounts
 {
     public const int MinPassword = 8;
+    public const string DefaultAdmin = "admin", DefaultPassword = "1234";
     private const int Iterations = 200_000;
     private static readonly TimeSpan SessionLife = TimeSpan.FromHours(12);
     private static readonly string Dummy = Hash("dummy-password");
@@ -93,43 +94,38 @@ public static class Accounts
         if (!Verify(old ?? "", row.S("pw_hash"))) throw new Oops("目前的密碼不對。");
         db.Write(t =>
         {
-            t.Exec("UPDATE users SET pw_hash=$1 WHERE id=$2", Hash(password!), u.Id);
+            t.Exec("UPDATE users SET pw_hash=$1,pw_default=0 WHERE id=$2", Hash(password!), u.Id);
             t.Exec("DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2", u.Id, TokenHash(keepToken ?? ""));
             t.Log(u, "修改密碼", u.Username);
         });
     }
 
-    /// <summary>
-    /// 主機視窗用，不必登入。還沒有管理員時建立第一個；已經有管理員後只能重設現有管理員的密碼，
-    /// 不能新增帳號或提高權限，那些只有管理員登入後才能做。
-    /// </summary>
-    public static void SetupAdmin(Tx t, string? username, string? display, string? password)
+    /// <summary>第一次使用（還沒有任何管理員）時建立預設管理員。已經有管理員就什麼都不做，不會多開一個大家都知道密碼的帳號。</summary>
+    public static bool EnsureAdmin(Tx t)
+    {
+        if (HasAdmin(t)) return false;
+        t.Exec("INSERT INTO users(username,display,pw_hash) VALUES($1,'系統管理員','') ON CONFLICT(username) DO NOTHING", DefaultAdmin);
+        var id = t.Long("SELECT id FROM users WHERE username=$1", DefaultAdmin);
+        SetPassword(t, id, DefaultPassword);
+        t.Exec("UPDATE users SET is_admin=1,active=1,pw_default=1 WHERE id=$1", id);
+        t.Log(User.System, "新增帳號", DefaultAdmin, "建立預設管理員");
+        return true;
+    }
+
+    /// <summary>主機視窗用，不必登入：只能重設現有管理員的密碼，不能新增帳號或提高權限，那些只有管理員登入後才能做。</summary>
+    public static void ResetAdmin(Tx t, string? username, string? password)
     {
         var name = Check.Must(username, "帳號", 50);
         CheckPassword(password);
-        var row = t.One("SELECT * FROM users WHERE username=$1", name);
-        if (HasAdmin(t))
-        {
-            if (row is null || row.L("is_admin") != 1 || row.L("active") != 1)
-                throw new Oops($"「{name}」不是啟用中的管理員。這裡只能重設管理員的密碼；新增帳號或改權限，請管理員登入後到「管理 → 帳號」。");
-            SetPassword(t, row.L("id"), password!);
-            t.Log(User.System, "修改帳號", name, "在主機上重設管理員密碼");
-            return;
-        }
-        if (row is null)
-        {
-            t.Insert("INSERT INTO users(username,display,pw_hash,is_admin) VALUES($1,$2,$3,1)", name, Check.Must(display, "姓名", 50), Hash(password!));
-            t.Log(User.System, "新增帳號", name, "在主機上建立管理員");
-            return;
-        }
-        t.Exec("UPDATE users SET is_admin=1,active=1 WHERE id=$1", row.L("id"));
+        var row = t.One("SELECT * FROM users WHERE username=$1 AND is_admin=1 AND active=1", name)
+            ?? throw new Oops($"「{name}」不是啟用中的管理員。這裡只能重設管理員的密碼；新增帳號或改權限，請管理員登入後到「管理 → 帳號」。");
         SetPassword(t, row.L("id"), password!);
-        t.Log(User.System, "修改帳號", name, "在主機上設為管理員並重設密碼");
+        t.Log(User.System, "修改帳號", name, "在主機上重設管理員密碼");
     }
 
     private static void SetPassword(Tx t, long id, string password)
     {
-        t.Exec("UPDATE users SET pw_hash=$1 WHERE id=$2", Hash(password), id);
+        t.Exec("UPDATE users SET pw_hash=$1,pw_default=0 WHERE id=$2", Hash(password), id);
         t.Exec("DELETE FROM sessions WHERE user_id=$1", id);
     }
 

@@ -18,9 +18,9 @@
     <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
   </ItemGroup>
 
-  <!-- 直接編進原始碼，不參考 ErpSystem.dll：智慧型應用程式控制會擋測試程式載入未簽章的 dll -->
+  <!-- 直接編進原始碼，不參考程式的 dll：智慧型應用程式控制會擋測試程式載入未簽章的 dll -->
   <ItemGroup>
-    <Compile Include="..\ErpHost\Core\*.cs;..\ErpHost\Data\*.cs;..\ErpHost\Web\*.cs;..\ErpHost\Services\*.cs" LinkBase="Source" />
+    <Compile Include="..\ErpHost\Core\*.cs;..\ErpHost\Data\*.cs;..\ErpHost\Web\*.cs;..\ErpHost\Services\*.cs;..\ErpClient\HostFinder.cs" LinkBase="Source" />
     <EmbeddedResource Include="..\ErpHost\wwwroot\*" LogicalName="www/%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\ErpHost\Assets\app.ico" LogicalName="www/favicon.ico" />
     <Using Include="Xunit" />
