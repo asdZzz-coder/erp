@@ -12,7 +12,7 @@
                 <TextBlock FontSize="16" FontWeight="SemiBold" Text="重設管理員密碼（只能重設現有的管理員）" TextWrapping="Wrap"/>
                 <TextBlock Margin="0,10,0,3" Text="帳號"/>
                 <TextBox x:Name="AdminName" AutomationProperties.Name="管理員帳號" MaxLength="50"/>
-                <TextBlock Margin="0,10,0,3" Text="密碼（至少 8 個字）"/>
+                <TextBlock Margin="0,10,0,3" Text="新密碼（4 到 8 碼）"/>
                 <PasswordBox x:Name="AdminPassword" AutomationProperties.Name="管理員密碼" MaxLength="200"/>
                 <TextBlock Margin="0,10,0,3" Text="再打一次密碼"/>
                 <PasswordBox x:Name="AdminAgain" AutomationProperties.Name="再打一次密碼" MaxLength="200"/>

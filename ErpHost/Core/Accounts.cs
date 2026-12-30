@@ -7,7 +7,7 @@ namespace Erp.Core;
 /// <summary>帳號、密碼與登入狀態。資料庫只存密碼與登入憑證的雜湊值，不存原文。</summary>
 public static class Accounts
 {
-    public const int MinPassword = 8;
+    public const int MinPassword = 4, MaxPassword = 8;
     public const string DefaultAdmin = "admin", DefaultPassword = "1234";
     private const int Iterations = 200_000;
     private static readonly TimeSpan SessionLife = TimeSpan.FromHours(12);
@@ -69,7 +69,8 @@ public static class Accounts
             if (x.Id is null)
             {
                 id = t.Insert("INSERT INTO users(username,display,pw_hash,is_admin,is_buy,is_stock,active) VALUES($1,$2,$3,$4,$5,$6,$7)",
-                    name, display, Hash(x.Password!), x.Admin ? 1 : 0, x.Buy ? 1 : 0, x.Stock ? 1 : 0, x.Active ? 1 : 0);
+                    name, display, "", x.Admin ? 1 : 0, x.Buy ? 1 : 0, x.Stock ? 1 : 0, x.Active ? 1 : 0);
+                SetPassword(t, id, x.Password!);
                 t.Log(u, "新增帳號", name, Roles(x));
             }
             else
@@ -92,9 +93,10 @@ public static class Accounts
         CheckPassword(password);
         var row = db.Read(t => t.One("SELECT * FROM users WHERE id=$1", u.Id))!;
         if (!Verify(old ?? "", row.S("pw_hash"))) throw new Oops("目前的密碼不對。");
+        if (password == old) throw new Oops("新密碼不能和目前的一樣。");
         db.Write(t =>
         {
-            t.Exec("UPDATE users SET pw_hash=$1,pw_default=0 WHERE id=$2", Hash(password!), u.Id);
+            StorePassword(t, u.Id, password!);
             t.Exec("DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2", u.Id, TokenHash(keepToken ?? ""));
             t.Log(u, "修改密碼", u.Username);
         });
@@ -106,8 +108,8 @@ public static class Accounts
         if (HasAdmin(t)) return false;
         t.Exec("INSERT INTO users(username,display,pw_hash) VALUES($1,'系統管理員','') ON CONFLICT(username) DO NOTHING", DefaultAdmin);
         var id = t.Long("SELECT id FROM users WHERE username=$1", DefaultAdmin);
+        t.Exec("UPDATE users SET is_admin=1,active=1 WHERE id=$1", id);
         SetPassword(t, id, DefaultPassword);
-        t.Exec("UPDATE users SET is_admin=1,active=1,pw_default=1 WHERE id=$1", id);
         t.Log(User.System, "新增帳號", DefaultAdmin, "建立預設管理員");
         return true;
     }
@@ -123,16 +125,20 @@ public static class Accounts
         t.Log(User.System, "修改帳號", name, "在主機上重設管理員密碼");
     }
 
+    /// <summary>管理員又設回預設密碼時，照樣要提醒更換。</summary>
+    private static void StorePassword(Tx t, long id, string password) =>
+        t.Exec("UPDATE users SET pw_hash=$1,pw_default=is_admin*$2 WHERE id=$3", Hash(password), password == DefaultPassword ? 1 : 0, id);
+
     private static void SetPassword(Tx t, long id, string password)
     {
-        t.Exec("UPDATE users SET pw_hash=$1,pw_default=0 WHERE id=$2", Hash(password), id);
+        StorePassword(t, id, password);
         t.Exec("DELETE FROM sessions WHERE user_id=$1", id);
     }
 
+    /// <summary>只在設定新密碼時檢查；以前設的較長密碼仍然可以登入。</summary>
     private static void CheckPassword(string? p)
     {
-        if ((p ?? "").Length < MinPassword) throw new Oops($"密碼至少要 {MinPassword} 個字。");
-        if (p!.Length > 200) throw new Oops("密碼太長。");
+        if ((p ?? "").Length is < MinPassword or > MaxPassword) throw new Oops($"密碼要 {MinPassword} 到 {MaxPassword} 碼。");
     }
 
     private static string Roles(UserIn x)

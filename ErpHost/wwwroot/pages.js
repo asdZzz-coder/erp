@@ -363,7 +363,7 @@ async function docPage(id) {
 async function usersTab() {
   const rows = await api('/users');
   const edit = r => {
-    const f = fields([['username', '帳號'], ['display', '姓名'], ['password', r ? '重設密碼（不改就留空白）' : '密碼（至少 8 個字）', { type: 'password', auto: 'new-password', wide: true }], ['admin', '管理員：全部功能，包含帳號和匯入', { check: true, wide: true }], ['buy', '採購：核准請購、開採購單、看得到單價與成本', { check: true, wide: true }], ['stock', '倉管：進貨、出料、退料、盤點', { check: true, wide: true }], r && ['active', '啟用', { check: true, wide: true }]],
+    const f = fields([['username', '帳號'], ['display', '姓名'], ['password', r ? '重設密碼（4 到 8 碼，不改就留空白）' : '密碼（4 到 8 碼）', { type: 'password', auto: 'new-password', wide: true }], ['admin', '管理員：全部功能，包含帳號和匯入', { check: true, wide: true }], ['buy', '採購：核准請購、開採購單、看得到單價與成本', { check: true, wide: true }], ['stock', '倉管：進貨、出料、退料、盤點', { check: true, wide: true }], r && ['active', '啟用', { check: true, wide: true }]],
       r ? { ...r, admin: r.is_admin, buy: r.is_buy, stock: r.is_stock } : {});
     modal(r ? '修改帳號' : '新增帳號', f.el, [['儲存', async () => { await api('/users', { active: true, ...f.read(), id: r?.id }); toast('已儲存'); if (r?.id === me.id) await start(); else render(); }]]);
   };

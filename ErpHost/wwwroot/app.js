@@ -220,7 +220,7 @@ function showLogin(msg) {
 
 /** 每個人都可以改自己的密碼。 */
 function changePassword() {
-  const f = fields([['old', '目前的密碼', { type: 'password', auto: 'current-password', wide: true }], ['password', '新密碼（至少 8 個字）', { type: 'password', auto: 'new-password', wide: true }], ['again', '再打一次新密碼', { type: 'password', auto: 'new-password', wide: true }]]);
+  const f = fields([['old', '目前的密碼', { type: 'password', auto: 'current-password', wide: true }], ['password', '新密碼（4 到 8 碼）', { type: 'password', auto: 'new-password', wide: true }], ['again', '再打一次新密碼', { type: 'password', auto: 'new-password', wide: true }]]);
   const body = me.defaultPassword ? h('div', {}, h('div', { class: 'note' }, '現在用的是預設密碼，公司裡知道的人都能用管理員登入，請先換成自己的密碼。'), f.el) : f.el;
   modal('修改密碼', body, [['儲存', async () => { const v = f.read(); if (v.password !== v.again) throw new InputError('兩次打的新密碼不一樣。'); await api('/password', v); toast('密碼已修改'); if (me.defaultPassword) { me.defaultPassword = false; document.getElementById('pw-note')?.remove(); } }]]);
 }

@@ -19,8 +19,8 @@ public class ServerTests : Fixture, IAsyncLifetime
         await _server.StartAsync(0, loopbackOnly: true);
         Db.Write(t =>
         {
-            Accounts.Save(t, Admin, new UserIn(null, "boss", "老闆", "boss-pass-1", true, false, false));
-            Accounts.Save(t, Admin, new UserIn(null, "wh", "倉管", "wh-pass-123", false, false, true));
+            Accounts.Save(t, Admin, new UserIn(null, "boss", "老闆", "boss-pw1", true, false, false));
+            Accounts.Save(t, Admin, new UserIn(null, "wh", "倉管", "wh-pw123", false, false, true));
         });
     }
 
@@ -53,13 +53,13 @@ public class ServerTests : Fixture, IAsyncLifetime
     [Fact]
     public async Task 登入_登出_打錯太多次會暫停()
     {
-        using var c = await Login("BOSS", "boss-pass-1");
+        using var c = await Login("BOSS", "boss-pw1");
         Assert.True((await c.GetFromJsonAsync<JsonElement>("/api/me")).GetProperty("admin").GetBoolean());
         Assert.Contains("老闆", _server.Online);
         await c.PostAsJsonAsync("/api/logout", new { });
         Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync("/api/me")).StatusCode);
         for (int i = 0; i < 5; i++) Assert.Equal(HttpStatusCode.Unauthorized, (await c.PostAsJsonAsync("/api/login", new { username = "boss", password = "錯" })).StatusCode);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await c.PostAsJsonAsync("/api/login", new { username = "boss", password = "boss-pass-1" })).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await c.PostAsJsonAsync("/api/login", new { username = "boss", password = "boss-pw1" })).StatusCode);
     }
 
     [Fact]
@@ -67,8 +67,8 @@ public class ServerTests : Fixture, IAsyncLifetime
     {
         var a = NewItem("A");
         var po = Buy(a, 2, 77.77m);
-        using var wh = await Login("wh", "wh-pass-123");
-        using var boss = await Login("boss", "boss-pass-1");
+        using var wh = await Login("wh", "wh-pw123");
+        using var boss = await Login("boss", "boss-pw1");
         foreach (var p in new[] { "/api/home", "/api/items", $"/api/items/{a}", "/api/pos", $"/api/pos/{po}", "/api/docs", "/api/docs/1" })
         {
             Assert.DoesNotContain("_m\"", await wh.GetStringAsync(p));
@@ -81,7 +81,7 @@ public class ServerTests : Fixture, IAsyncLifetime
     [Fact]
     public async Task 錯誤訊息_與跨站請求()
     {
-        using var c = await Login("boss", "boss-pass-1");
+        using var c = await Login("boss", "boss-pw1");
         var r = await c.PostAsJsonAsync("/api/items", new { partNo = "", name = "X" });
         Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
         Assert.Contains("料號", (await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
@@ -97,33 +97,33 @@ public class ServerTests : Fixture, IAsyncLifetime
     [Fact]
     public async Task 只有管理員能建立帳號和改權限()
     {
-        Db.Write(t => Accounts.Save(t, Admin, new UserIn(null, "buy", "採購", "buy-pass-123", false, true, false)));
-        Db.Write(t => Accounts.Save(t, Admin, new UserIn(null, "staff2", "一般", "staff-pass-1", false, false, false)));
+        Db.Write(t => Accounts.Save(t, Admin, new UserIn(null, "buy", "採購", "buy-pw12", false, true, false)));
+        Db.Write(t => Accounts.Save(t, Admin, new UserIn(null, "staff2", "一般", "staff-pw", false, false, false)));
         long Count() => Db.Read(t => t.Long("SELECT count(*) FROM users"));
         var before = Count();
-        foreach (var (name, pw) in new[] { ("wh", "wh-pass-123"), ("buy", "buy-pass-123"), ("staff2", "staff-pass-1") })
+        foreach (var (name, pw) in new[] { ("wh", "wh-pw123"), ("buy", "buy-pw12"), ("staff2", "staff-pw") })
         {
             using var c = await Login(name, pw);
             var id = Db.Read(t => t.Long("SELECT id FROM users WHERE username=$1", name));
-            Assert.Equal(HttpStatusCode.Forbidden, (await c.PostAsJsonAsync("/api/users", new { username = "new-" + name, display = "新", password = "new-pass-123", active = true })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await c.PostAsJsonAsync("/api/users", new { username = "new-" + name, display = "新", password = "new-pw12", active = true })).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await c.PostAsJsonAsync("/api/users", new { id, username = name, display = name, admin = true, active = true })).StatusCode);
             Assert.Equal(0, Db.Read(t => t.Long("SELECT is_admin FROM users WHERE id=$1", id)));
         }
         Assert.Equal(before, Count());
-        using var boss = await Login("boss", "boss-pass-1");
-        Assert.Equal(HttpStatusCode.OK, (await boss.PostAsJsonAsync("/api/users", new { username = "newbie", display = "新人", password = "new-pass-123", stock = true, active = true })).StatusCode);
+        using var boss = await Login("boss", "boss-pw1");
+        Assert.Equal(HttpStatusCode.OK, (await boss.PostAsJsonAsync("/api/users", new { username = "newbie", display = "新人", password = "new-pw12", stock = true, active = true })).StatusCode);
         Assert.Equal(1, Db.Read(t => t.Long("SELECT is_stock FROM users WHERE username='newbie'")));
     }
 
     [Fact]
     public async Task 主機視窗只能重設現有管理員的密碼()
     {
-        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.ResetAdmin(t, "stranger", "stranger-1"); return 0; }));
-        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.ResetAdmin(t, "wh", "stranger-1"); return 0; }));
+        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.ResetAdmin(t, "stranger", "stranger"); return 0; }));
+        Assert.Throws<Oops>(() => Db.Write(t => { Accounts.ResetAdmin(t, "wh", "stranger"); return 0; }));
         Assert.Equal(0, Db.Read(t => t.Long("SELECT count(*) FROM users WHERE username='stranger' OR (username='wh' AND is_admin=1)")));
-        using (await Login("wh", "wh-pass-123")) { } // 密碼沒有被改掉
-        Db.Write(t => { Accounts.ResetAdmin(t, "boss", "boss-new-22"); return 0; });
-        using (await Login("boss", "boss-new-22")) { }
+        using (await Login("wh", "wh-pw123")) { } // 密碼沒有被改掉
+        Db.Write(t => { Accounts.ResetAdmin(t, "boss", "boss-new"); return 0; });
+        using (await Login("boss", "boss-new")) { }
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public class ServerTests : Fixture, IAsyncLifetime
         async Task<JsonElement> Me() => await c.GetFromJsonAsync<JsonElement>("/api/me");
         Assert.True((await Me()).GetProperty("admin").GetBoolean());
         Assert.True((await Me()).GetProperty("defaultPassword").GetBoolean());
-        (await c.PostAsJsonAsync("/api/password", new { old = "1234", password = "my-own-pass" })).EnsureSuccessStatusCode();
+        (await c.PostAsJsonAsync("/api/password", new { old = "1234", password = "my-own-1" })).EnsureSuccessStatusCode();
         Assert.False((await Me()).GetProperty("defaultPassword").GetBoolean());
         Assert.Equal(HttpStatusCode.Unauthorized, (await Client().PostAsJsonAsync("/api/login", new { username = "admin", password = "1234" })).StatusCode);
     }
@@ -146,11 +146,33 @@ public class ServerTests : Fixture, IAsyncLifetime
     [Fact]
     public async Task 每個人都能改自己的密碼_但要先打對目前的()
     {
-        using var c = await Login("wh", "wh-pass-123");
-        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/password", new { old = "錯", password = "wh-new-pass" })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/password", new { old = "wh-pass-123", password = "短" })).StatusCode);
-        (await c.PostAsJsonAsync("/api/password", new { old = "wh-pass-123", password = "wh-new-pass" })).EnsureSuccessStatusCode();
-        using (await Login("wh", "wh-new-pass")) { }
+        using var c = await Login("wh", "wh-pw123");
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/password", new { old = "錯", password = "wh-new-1" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/password", new { old = "wh-pw123", password = "短" })).StatusCode);
+        (await c.PostAsJsonAsync("/api/password", new { old = "wh-pw123", password = "wh-new-1" })).EnsureSuccessStatusCode();
+        using (await Login("wh", "wh-new-1")) { }
+    }
+
+    [Theory]
+    [InlineData("123", false)] [InlineData("1234", true)] [InlineData("12345678", true)] [InlineData("123456789", false)] [InlineData("", false)] [InlineData(null, false)]
+    public void 密碼要4到8碼(string? pw, bool ok)
+    {
+        void Add() => Db.Write(t => { Accounts.Save(t, Admin, new UserIn(null, "p", "測", pw, false, false, false)); });
+        if (ok) Add(); else Assert.Contains("4 到 8 碼", Assert.Throws<Oops>(Add).Message);
+        void Reset() => Db.Write(t => { Accounts.ResetAdmin(t, "boss", pw); });
+        if (ok) Reset(); else Assert.Throws<Oops>(Reset);
+        // 管理員又設回 1234 要提醒；一般帳號不用
+        Assert.Equal(pw == "1234" ? 1 : 0, Db.Read(t => t.Long("SELECT count(*) FROM users WHERE pw_default=1")));
+    }
+
+    [Fact]
+    public async Task 以前設的長密碼仍可登入_新密碼不能和舊的一樣()
+    {
+        Db.Write(t => { t.Exec("UPDATE users SET pw_hash=$1 WHERE username='wh'", Accounts.Hash("a-long-old-password")); });
+        using var c = await Login("wh", "a-long-old-password");
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/password", new { old = "a-long-old-password", password = "a-long-old-password" })).StatusCode);
+        (await c.PostAsJsonAsync("/api/password", new { old = "a-long-old-password", password = "5678" })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/password", new { old = "5678", password = "5678" })).StatusCode);
     }
 
     [Fact]
@@ -188,11 +210,11 @@ public class ServerTests : Fixture, IAsyncLifetime
     [Fact]
     public async Task 重設密碼或停用會登出()
     {
-        using var wh = await Login("wh", "wh-pass-123");
+        using var wh = await Login("wh", "wh-pw123");
         var id = Db.Read(t => t.Long("SELECT id FROM users WHERE username='wh'"));
         Db.Write(t => Accounts.Save(t, Admin, new UserIn(id, "wh", "倉管", null, false, false, true, false)));
         Assert.Equal(HttpStatusCode.Unauthorized, (await wh.GetAsync("/api/me")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await wh.PostAsJsonAsync("/api/login", new { username = "wh", password = "wh-pass-123" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await wh.PostAsJsonAsync("/api/login", new { username = "wh", password = "wh-pw123" })).StatusCode);
     }
 
     [Theory]

@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>ErpHost</AssemblyName>
     <RootNamespace>Erp</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <StartupObject>Erp.Program</StartupObject>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en;zh-Hant</SatelliteResourceLanguages>
