@@ -44,7 +44,7 @@ public class ServerTests : Fixture, IAsyncLifetime
     public async Task 沒登入不能用_畫面檔案可以讀()
     {
         using var c = Client();
-        foreach (var f in new[] { "/", "/app.js", "/pages.js", "/style.css", "/favicon.ico" }) Assert.Equal(HttpStatusCode.OK, (await c.GetAsync(f)).StatusCode);
+        foreach (var f in new[] { "/", "/app.js", "/pages.js", "/sales.js", "/make.js", "/money.js", "/style.css", "/favicon.ico" }) Assert.Equal(HttpStatusCode.OK, (await c.GetAsync(f)).StatusCode);
         foreach (var p in new[] { "/api/me", "/api/items", "/api/home", "/api/users", "/api/export/items", "/api/docs" }) Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync(p)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await c.PostAsJsonAsync("/api/items", new { partNo = "X", name = "X" })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/nothing")).StatusCode);
@@ -76,6 +76,50 @@ public class ServerTests : Fixture, IAsyncLifetime
         }
         foreach (var p in new[] { "/api/users", "/api/audit", "/api/reqlines" }) Assert.Equal(HttpStatusCode.Forbidden, (await wh.GetAsync(p)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await wh.PostAsync("/api/import", new ByteArrayContent([1, 2, 3]))).StatusCode);
+    }
+
+    [Fact]
+    public async Task 成本和售價依權限分開隱藏()
+    {
+        Db.Write(t =>
+        {
+            foreach (var (n, sale, prod, acct) in new[] { ("sale", true, false, false), ("prod", false, true, false), ("fin", false, false, true), ("none", false, false, false) })
+                Accounts.Save(t, Admin, new UserIn(null, n, n, "pw12345", false, false, false, true, sale, prod, acct));
+        });
+        long m = NewItem("M"), p = NewItem("P");
+        var bom = NewBom(m, "1", true, (p, 2));
+        var po = Buy(p, 5, 10);
+        var so = NewSo(true, (m, 1, 9999));
+        var wo = Db.Write(t => Production.FromOrder(t, Seller, Rows(So(so))[0].L("id"), new MakeIn("W1", 1, null, false)));
+        Doc("issue", p, 2, wo: wo); Doc("finish", m, 1, wo: wo);
+        var ship = SaleDoc("ship", so, m, 1);
+        var quote = Db.Write(t => Sales.SaveQuote(t, Seller, new QuoteIn(null, null, null, null, Cust, null, "", 5, "", "", SL((m, 1, 5)))));
+        var ar = Db.Write(t => Finance.SaveDeposit(t, Acct, new DepositIn(null, "ar", so, null, null, "", 100, "")));
+        var ap = Db.Write(t => Finance.SaveDeposit(t, Acct, new DepositIn(null, "ap", po, null, null, "", 10, "")));
+
+        string[] open = ["/api/home", "/api/items", $"/api/items/{m}", "/api/sos", $"/api/sos/{so}", $"/api/workorders/{wo}", "/api/workorders", $"/api/boms/{bom}", "/api/boms", $"/api/docs/{ship}", $"/api/pos/{po}", "/api/shortage", "/api/prodset", "/api/customers"];
+        string[] sales = ["/api/quotes", $"/api/quotes/{quote}", "/api/bills?side=ar", $"/api/bills/{ar}", "/api/billable?side=ar", $"/api/billable?side=ar&party={Cust}", "/api/balances?side=ar", "/api/payments?side=ar", "/api/export/bills?side=ar"];
+        string[] costs = ["/api/bills?side=ap", $"/api/bills/{ap}", "/api/billable?side=ap", $"/api/billable?side=ap&party={Sup}", "/api/balances?side=ap", "/api/payments?side=ap", "/api/export/bills?side=ap"];
+        foreach (var (user, price, cost) in new[] { ("sale", true, false), ("prod", false, false), ("none", false, false), ("fin", true, true) })
+        {
+            using var c = await Login(user, "pw12345");
+            foreach (var x in open)
+            {
+                var s = await c.GetStringAsync(x);
+                if (!price) Assert.DoesNotContain("_p\"", s);
+                if (!cost) Assert.DoesNotContain("_m\"", s);
+            }
+            foreach (var x in sales) Assert.True((await c.GetAsync(x)).StatusCode == (price ? HttpStatusCode.OK : HttpStatusCode.Forbidden), user + x);
+            foreach (var x in costs) Assert.True((await c.GetAsync(x)).StatusCode == (cost ? HttpStatusCode.OK : HttpStatusCode.Forbidden), user + x);
+            Assert.Equal(price && cost ? HttpStatusCode.OK : HttpStatusCode.Forbidden, (await c.GetAsync("/api/profit")).StatusCode);
+            if (user == "fin") continue;
+            foreach (var x in new[] { "/api/bills", "/api/deposits", "/api/payments", $"/api/bills/{ar}/void", $"/api/workorders/{wo}/costs", "/api/prodset" })
+                Assert.True((await c.PostAsJsonAsync(x, new { side = "ar", action = "x" })).StatusCode == HttpStatusCode.Forbidden, user + x);
+        }
+        using var none = await Login("none", "pw12345");
+        foreach (var x in new[] { "/api/customers", "/api/quotes", "/api/sos", $"/api/sos/{so}/action", "/api/boms", $"/api/boms/{bom}/use", $"/api/workorders/{wo}/steps", $"/api/workorders/{wo}/materials", "/api/docs" })
+            Assert.True((await none.PostAsJsonAsync(x, new { kind = "ship" })).StatusCode == HttpStatusCode.Forbidden, x);
+        Assert.False(File.Exists(Path.Combine(Dir, "error.log")));
     }
 
     [Fact]

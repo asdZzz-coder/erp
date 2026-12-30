@@ -31,7 +31,7 @@ public static class Accounts
 
     private static string TokenHash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
-    private static User ToUser(Row r) => new(r.L("id"), r.S("username"), r.S("display"), r.L("is_admin") == 1, r.L("is_buy") == 1, r.L("is_stock") == 1);
+    private static User ToUser(Row r) => new(r.L("id"), r.S("username"), r.S("display"), r.L("is_admin") == 1, r.L("is_buy") == 1, r.L("is_stock") == 1, r.L("is_sale") == 1, r.L("is_prod") == 1, r.L("is_acct") == 1);
 
     /// <summary>登入成功回傳憑證；帳號不存在、停用、密碼不對都回傳 null（不透露是哪一種）。</summary>
     public static (string Token, User User)? Login(Db db, string? username, string? password)
@@ -68,16 +68,16 @@ public static class Accounts
             long id;
             if (x.Id is null)
             {
-                id = t.Insert("INSERT INTO users(username,display,pw_hash,is_admin,is_buy,is_stock,active) VALUES($1,$2,$3,$4,$5,$6,$7)",
-                    name, display, "", x.Admin ? 1 : 0, x.Buy ? 1 : 0, x.Stock ? 1 : 0, x.Active ? 1 : 0);
+                id = t.Insert("INSERT INTO users(username,display,pw_hash,is_admin,is_buy,is_stock,active,is_sale,is_prod,is_acct) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                    name, display, "", x.Admin ? 1 : 0, x.Buy ? 1 : 0, x.Stock ? 1 : 0, x.Active ? 1 : 0, x.Sale ? 1 : 0, x.Prod ? 1 : 0, x.Acct ? 1 : 0);
                 SetPassword(t, id, x.Password!);
                 t.Log(u, "新增帳號", name, Roles(x));
             }
             else
             {
                 id = x.Id.Value;
-                if (t.Exec("UPDATE users SET username=$1,display=$2,is_admin=$3,is_buy=$4,is_stock=$5,active=$6 WHERE id=$7",
-                        name, display, x.Admin ? 1 : 0, x.Buy ? 1 : 0, x.Stock ? 1 : 0, x.Active ? 1 : 0, id) == 0) throw new Oops("找不到這個帳號。", 404);
+                if (t.Exec("UPDATE users SET username=$1,display=$2,is_admin=$3,is_buy=$4,is_stock=$5,active=$6,is_sale=$7,is_prod=$8,is_acct=$9 WHERE id=$10",
+                        name, display, x.Admin ? 1 : 0, x.Buy ? 1 : 0, x.Stock ? 1 : 0, x.Active ? 1 : 0, x.Sale ? 1 : 0, x.Prod ? 1 : 0, x.Acct ? 1 : 0, id) == 0) throw new Oops("找不到這個帳號。", 404);
                 if (!HasAdmin(t)) throw new Oops("至少要留一個啟用中的管理員。");
                 if (!string.IsNullOrEmpty(x.Password)) SetPassword(t, id, x.Password);
                 if (!x.Active) t.Exec("DELETE FROM sessions WHERE user_id=$1", id);
@@ -143,7 +143,7 @@ public static class Accounts
 
     private static string Roles(UserIn x)
     {
-        var r = new[] { x.Admin ? "管理員" : "", x.Buy ? "採購" : "", x.Stock ? "倉管" : "" }.Where(s => s.Length > 0).ToList();
+        var r = new[] { x.Admin ? "管理員" : "", x.Buy ? "採購" : "", x.Stock ? "倉管" : "", x.Sale ? "業務" : "", x.Prod ? "生管" : "", x.Acct ? "會計" : "" }.Where(s => s.Length > 0).ToList();
         return r.Count > 0 ? string.Join("、", r) : "一般";
     }
 }

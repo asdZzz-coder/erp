@@ -9,8 +9,8 @@ public abstract class Fixture : IDisposable
 {
     protected readonly string Dir = Path.Combine(Path.GetTempPath(), "erp-test-" + Guid.NewGuid().ToString("N"));
     protected readonly Db Db;
-    protected readonly User Admin, Buyer, Keeper, Staff;
-    protected readonly long Sup;
+    protected readonly User Admin, Buyer, Keeper, Staff, Seller, Maker, Acct;
+    protected readonly long Sup, Cust;
 
     protected Fixture()
     {
@@ -23,6 +23,10 @@ public abstract class Fixture : IDisposable
         Buyer = Make("buyer", false, true, false);
         Keeper = Make("keeper", false, false, true);
         Staff = Make("staff", false, false, false);
+        Seller = Make("seller", false, false, false) with { Sale = true };
+        Maker = Make("maker", false, false, false) with { Prod = true };
+        Acct = Make("acct", false, false, false) with { Acct = true };
+        Cust = Db.Write(t => Sales.SaveCustomer(t, Seller, new CustomerIn(null, "範例電子", "", "", "", "", "地址", "", "", "")));
         Sup = Db.Write(t => Master.SaveSupplier(t, Admin, new SupplierIn(null, "大同電機", "", "", "", "", "", "", "")));
     }
 
@@ -51,6 +55,23 @@ public abstract class Fixture : IDisposable
 
     /// <summary>直接進一批貨（開採購單、下單、進貨）。</summary>
     protected long Buy(long item, decimal qty, decimal price) { var po = NewPo(true, (item, qty, price, null)); Doc("receipt", item, qty, po); return po; }
+
+    protected static List<SaleLineIn> SL(params (long Item, decimal Qty, decimal Price)[] l) => l.Select(x => new SaleLineIn(x.Item, "", x.Qty, x.Price, "")).ToList();
+    protected long NewSo(bool confirm, params (long Item, decimal Qty, decimal Price)[] lines) => Db.Write(t =>
+    {
+        var id = Sales.SaveSo(t, Seller, new SoIn(null, null, null, null, Cust, "", null, 5, "", "", "", SL(lines)));
+        if (confirm) Sales.SoAction(t, Seller, id, "confirm", null);
+        return id;
+    });
+    protected Row So(long id) => Db.Read(t => Sales.So(t, id));
+    protected static List<Row> Rows(Row r, string key = "rows") => (List<Row>)r[key]!;
+    protected long SaleDoc(string kind, long so, long item, decimal qty, bool replace = false) => Db.Write(t =>
+        Stock.Post(t, Keeper, new DocIn(null, kind, null, null, null, replace, "", "", "測試", [new DocLineIn(item, qty, 0, null, null, "", t.Long("SELECT id FROM so_lines WHERE so_id=$1 AND item_id=$2", so, item))], so)));
+    protected long NewBom(long product, string rev, bool current, params (long Item, decimal Qty)[] lines) => Db.Write(t =>
+        Bom.Save(t, Maker, new BomIn(null, null, product, rev, current, "", lines.Select(l => new PartLineIn(l.Item, l.Qty, null, "")).ToList())));
+    protected long Make(string no, long product, int machines, string? due = null) => Db.Write(t => Master.SaveWorkOrder(t, Maker, new WorkOrderIn(null, no, "", "", "", machines, due, false, product)));
+    protected Row Wo(long id) => Db.Read(t => Queries.WorkOrder(t, id));
+    protected static void Fails(string text, Action a) => Assert.Contains(text, Assert.Throws<Oops>(a).Message);
 
     protected Row Item(long id) => Db.Read(t => Queries.Item(t, id));
     protected string PoStatus(long id) => Db.Read(t => Queries.Po(t, id)).S("status");

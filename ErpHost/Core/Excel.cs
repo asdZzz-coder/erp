@@ -77,6 +77,7 @@ public static class Excel
                 }
 
                 if (qty is not > 0) continue;
+                if (t.Long("SELECT nostock FROM items WHERE id=$1", id) == 1) { warn.Add($"{l.Where}：{part} 設定為不計庫存，期初數量略過。"); continue; }
                 if (t.Long("SELECT count(*) FROM moves WHERE item_id=$1", id) > 0) warn.Add($"{l.Where}：{part} 已經有庫存異動，期初數量略過（要調整請用盤點）。");
                 else
                 {
@@ -237,6 +238,13 @@ public static class Excel
             object?[] v = [r["date"], r["ts"], r["no"], Stock.Kinds[r.S("kind")].Name + (r.L("is_void") == 1 ? "（作廢）" : ""), r["part_no"], r["name"], r["spec"], r["unit"], r["qty_q"], r["balance_q"], r["work_order"], r["supplier"], r["person"], r["note"]];
             return cost ? [.. v, r["value_m"]] : v;
         }));
+    }
+
+    public static byte[] Bills(Tx t, string side, string? from, string? to)
+    {
+        var p = side == "ar" ? "_p" : "_m";
+        return Book(side == "ar" ? "應收帳款" : "應付帳款", ["帳單", "日期", side == "ar" ? "客戶" : "廠商", "發票號碼", "到期日", "未稅", "稅額", "合計", side == "ar" ? "已收" : "已付", "未結", "狀態", "備註"],
+            Finance.Bills(t, side, null, null, null, from, to, 100000).Select(r => new object?[] { r["no"], r["date"], r["party"], r["invoice_no"], r["due"], r["sub" + p], r["tax" + p], r["total" + p], r["paid" + p], r["balance" + p], r["voided_at"] is null ? (r.L("deposit") == 1 ? "訂金" : "") : "作廢", r["note"] }));
     }
 
     private static byte[] Book(string sheet, string[] heads, IEnumerable<object?[]> rows)

@@ -79,6 +79,108 @@ public static class Schema
         """,
         // 0.2.0：還在用預設密碼的帳號，登入後要提醒
         "ALTER TABLE users ADD COLUMN pw_default INTEGER NOT NULL DEFAULT 0",
+        // 0.3.0：客戶與銷售、BOM、生產、應收應付、工令成本
+        """
+        ALTER TABLE users ADD COLUMN is_sale INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE users ADD COLUMN is_prod INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE users ADD COLUMN is_acct INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE items ADD COLUMN price_p INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE items ADD COLUMN lead_days INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE items ADD COLUMN nostock INTEGER NOT NULL DEFAULT 0;
+
+        CREATE TABLE customers(
+          id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, tax_id TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL DEFAULT '',
+          phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '', ship_to TEXT NOT NULL DEFAULT '',
+          terms TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1);
+
+        CREATE TABLE quotes(
+          id INTEGER PRIMARY KEY, no TEXT NOT NULL UNIQUE, date TEXT NOT NULL, valid_until TEXT, customer_id INTEGER NOT NULL REFERENCES customers(id),
+          contact TEXT NOT NULL DEFAULT '', tax_rate INTEGER NOT NULL DEFAULT 5, status TEXT NOT NULL, terms TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+          reason TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, req_key TEXT UNIQUE);
+        CREATE TABLE quote_lines(
+          id INTEGER PRIMARY KEY, quote_id INTEGER NOT NULL REFERENCES quotes(id), item_id INTEGER NOT NULL REFERENCES items(id), descr TEXT NOT NULL DEFAULT '',
+          qty_q INTEGER NOT NULL CHECK(qty_q>0), price_p INTEGER NOT NULL CHECK(price_p>=0), note TEXT NOT NULL DEFAULT '');
+
+        CREATE TABLE sos(
+          id INTEGER PRIMARY KEY, no TEXT NOT NULL UNIQUE, date TEXT NOT NULL, customer_id INTEGER NOT NULL REFERENCES customers(id), quote_id INTEGER REFERENCES quotes(id),
+          customer_po TEXT NOT NULL DEFAULT '', due TEXT, tax_rate INTEGER NOT NULL DEFAULT 5, status TEXT NOT NULL, terms TEXT NOT NULL DEFAULT '', ship_to TEXT NOT NULL DEFAULT '',
+          note TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, req_key TEXT UNIQUE);
+        CREATE TABLE so_lines(
+          id INTEGER PRIMARY KEY, so_id INTEGER NOT NULL REFERENCES sos(id), item_id INTEGER NOT NULL REFERENCES items(id), descr TEXT NOT NULL DEFAULT '',
+          qty_q INTEGER NOT NULL CHECK(qty_q>0), price_p INTEGER NOT NULL CHECK(price_p>=0),
+          shipped_q INTEGER NOT NULL DEFAULT 0 CHECK(shipped_q>=0 AND shipped_q<=qty_q), note TEXT NOT NULL DEFAULT '');
+
+        ALTER TABLE docs ADD COLUMN so_id INTEGER REFERENCES sos(id);
+        ALTER TABLE doc_lines ADD COLUMN so_line_id INTEGER REFERENCES so_lines(id);
+        -- 加工費等不進庫存的採購，直接算進這張工令的成本
+        ALTER TABLE po_lines ADD COLUMN work_order_id INTEGER REFERENCES work_orders(id);
+
+        ALTER TABLE work_orders ADD COLUMN product_id INTEGER REFERENCES items(id);
+        ALTER TABLE work_orders ADD COLUMN so_line_id INTEGER REFERENCES so_lines(id);
+        ALTER TABLE work_orders ADD COLUMN start TEXT;
+        ALTER TABLE work_orders ADD COLUMN finished_q INTEGER NOT NULL DEFAULT 0;
+
+        CREATE TABLE boms(
+          id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES items(id), rev TEXT NOT NULL COLLATE NOCASE, is_current INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
+          updated_by INTEGER NOT NULL REFERENCES users(id), updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, UNIQUE(product_id,rev));
+        CREATE UNIQUE INDEX ux_bom_current ON boms(product_id) WHERE is_current=1;
+        CREATE TABLE bom_lines(
+          id INTEGER PRIMARY KEY, bom_id INTEGER NOT NULL REFERENCES boms(id), item_id INTEGER NOT NULL REFERENCES items(id), qty_q INTEGER NOT NULL CHECK(qty_q>0),
+          alt_id INTEGER REFERENCES items(id), note TEXT NOT NULL DEFAULT '', UNIQUE(bom_id,item_id));
+
+        -- 工令要用的料：開工令時從 BOM 複製一份，之後 BOM 改版不會影響做到一半的工令
+        CREATE TABLE wo_materials(
+          id INTEGER PRIMARY KEY, work_order_id INTEGER NOT NULL REFERENCES work_orders(id), item_id INTEGER NOT NULL REFERENCES items(id), qty_q INTEGER NOT NULL CHECK(qty_q>0),
+          alt_id INTEGER REFERENCES items(id), note TEXT NOT NULL DEFAULT '', UNIQUE(work_order_id,item_id));
+        CREATE TABLE wo_steps(
+          id INTEGER PRIMARY KEY, work_order_id INTEGER NOT NULL REFERENCES work_orders(id), seq INTEGER NOT NULL, name TEXT NOT NULL, due TEXT, person TEXT NOT NULL DEFAULT '',
+          est_q INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'todo', done_at TEXT);
+        CREATE TABLE labor(
+          id INTEGER PRIMARY KEY, work_order_id INTEGER NOT NULL REFERENCES work_orders(id), step_id INTEGER REFERENCES wo_steps(id), date TEXT NOT NULL, worker TEXT NOT NULL,
+          hours_q INTEGER NOT NULL CHECK(hours_q>0), rate_m INTEGER, note TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+          voided_by INTEGER REFERENCES users(id), voided_at TEXT, req_key TEXT UNIQUE);
+        CREATE TABLE wo_costs(
+          id INTEGER PRIMARY KEY, work_order_id INTEGER NOT NULL REFERENCES work_orders(id), date TEXT NOT NULL, descr TEXT NOT NULL, amount_m INTEGER NOT NULL,
+          created_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, voided_by INTEGER REFERENCES users(id), voided_at TEXT, req_key TEXT UNIQUE);
+
+        -- 應收（ar）與應付（ap）帳單，以及收款與付款
+        CREATE TABLE bills(
+          id INTEGER PRIMARY KEY, no TEXT NOT NULL UNIQUE, side TEXT NOT NULL CHECK(side IN ('ar','ap')), date TEXT NOT NULL, due TEXT,
+          customer_id INTEGER REFERENCES customers(id), supplier_id INTEGER REFERENCES suppliers(id), so_id INTEGER REFERENCES sos(id), po_id INTEGER REFERENCES pos(id),
+          deposit INTEGER NOT NULL DEFAULT 0, invoice_no TEXT NOT NULL DEFAULT '', tax_rate INTEGER NOT NULL, sub_m INTEGER NOT NULL, tax_m INTEGER NOT NULL, total_m INTEGER NOT NULL,
+          note TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+          voided_by INTEGER REFERENCES users(id), voided_at TEXT, void_reason TEXT NOT NULL DEFAULT '', req_key TEXT UNIQUE,
+          CHECK((side='ar' AND customer_id IS NOT NULL AND supplier_id IS NULL) OR (side='ap' AND supplier_id IS NOT NULL AND customer_id IS NULL)));
+        CREATE TABLE bill_lines(
+          id INTEGER PRIMARY KEY, bill_id INTEGER NOT NULL REFERENCES bills(id), doc_line_id INTEGER REFERENCES doc_lines(id), deposit_id INTEGER REFERENCES bills(id),
+          descr TEXT NOT NULL, qty_q INTEGER, price_m INTEGER, amount_m INTEGER NOT NULL);
+        CREATE TABLE payments(
+          id INTEGER PRIMARY KEY, no TEXT NOT NULL UNIQUE, side TEXT NOT NULL CHECK(side IN ('ar','ap')), date TEXT NOT NULL,
+          customer_id INTEGER REFERENCES customers(id), supplier_id INTEGER REFERENCES suppliers(id), method TEXT NOT NULL, ref_no TEXT NOT NULL DEFAULT '',
+          amount_m INTEGER NOT NULL CHECK(amount_m>=0), fee_m INTEGER NOT NULL DEFAULT 0 CHECK(fee_m>=0), note TEXT NOT NULL DEFAULT '',
+          created_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+          voided_by INTEGER REFERENCES users(id), voided_at TEXT, void_reason TEXT NOT NULL DEFAULT '', req_key TEXT UNIQUE);
+        CREATE TABLE pay_lines(
+          id INTEGER PRIMARY KEY, payment_id INTEGER NOT NULL REFERENCES payments(id), bill_id INTEGER NOT NULL REFERENCES bills(id), amount_m INTEGER NOT NULL);
+
+        CREATE INDEX ix_quote_lines ON quote_lines(quote_id);
+        CREATE INDEX ix_so_lines ON so_lines(so_id);
+        CREATE INDEX ix_so_lines_item ON so_lines(item_id);
+        CREATE INDEX ix_docs_so ON docs(so_id);
+        CREATE INDEX ix_doc_lines_so ON doc_lines(so_line_id);
+        CREATE INDEX ix_doc_lines_po ON doc_lines(po_line_id);
+        CREATE INDEX ix_po_lines_wo ON po_lines(work_order_id);
+        CREATE INDEX ix_moves_doc ON moves(doc_id);
+        CREATE INDEX ix_wo_so ON work_orders(so_line_id);
+        CREATE INDEX ix_bom_lines_item ON bom_lines(item_id);
+        CREATE INDEX ix_steps_wo ON wo_steps(work_order_id);
+        CREATE INDEX ix_labor_wo ON labor(work_order_id);
+        CREATE INDEX ix_wo_costs_wo ON wo_costs(work_order_id);
+        CREATE INDEX ix_bill_lines ON bill_lines(bill_id);
+        CREATE INDEX ix_bill_lines_doc ON bill_lines(doc_line_id);
+        CREATE INDEX ix_pay_lines ON pay_lines(payment_id);
+        CREATE INDEX ix_pay_lines_bill ON pay_lines(bill_id);
+        """,
     };
 
     public static int Latest => Steps.Length;

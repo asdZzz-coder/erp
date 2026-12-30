@@ -130,8 +130,14 @@ function combo({ fetcher, text, view, onPick, value, keep = true, placeholder, o
 }
 const itemCombo = (onPick, placeholder) => combo({
   fetcher: q => api('/items' + qs({ q })), text: i => i.part_no, keep: false, onPick, placeholder: placeholder || '輸入料號、名稱或規格，按 Enter 加入',
-  view: i => [h('b', {}, i.part_no), '　', itemText(i), h('span', { class: 'mute sm' }, '　庫存 ' + qty(i.stock_q) + ' ' + i.unit)],
+  view: i => [h('b', {}, i.part_no), '　', itemText(i), h('span', { class: 'mute sm' }, i.nostock ? '　不計庫存' : '　庫存 ' + qty(i.stock_q) + ' ' + i.unit)],
 });
+/** 選一項物料並留在欄位裡（成品、替代料）。 */
+const itemPick = (value, onPick, onClear, placeholder) => combo({
+  fetcher: q => api('/items' + qs({ q })), text: i => i.part_no, value, onPick, onClear, placeholder: placeholder || '選料號',
+  view: i => [h('b', {}, i.part_no), '　', itemText(i)],
+});
+const customerCombo = (value, onPick, onClear) => combo({ fetcher: q => api('/customers' + qs({ q })), text: s => s.name, value, onPick, onClear, placeholder: '選客戶' });
 const supplierCombo = (value, onPick, onClear) => combo({ fetcher: q => api('/suppliers' + qs({ q })), text: s => s.name, value, onPick, onClear, placeholder: '選廠商' });
 const orderCombo = (value, onPick, onClear, closed) => combo({
   fetcher: q => api('/workorders' + qs({ q, closed })), text: w => w.no, value, onPick, onClear, placeholder: '選工令',
@@ -153,7 +159,7 @@ function table(cols, rows, go, empty) {
     })));
 }
 
-/** 可以編輯的明細。cols：{label, key, type: num|text|date|show, view, width, cls}；row.item 是物料。 */
+/** 可以編輯的明細。cols：{label, key, type: num|text|date|show|el, view, width, cls}（el 是只建立一次的自訂欄位）；row.item 是物料。 */
 function lineEditor(cols, rows, { removable = true, onChange, empty } = {}) {
   cols = cols.filter(Boolean);
   const body = h('tbody'), foot = h('div', { class: 'empty' }, empty || '還沒有項目');
@@ -164,6 +170,7 @@ function lineEditor(cols, rows, { removable = true, onChange, empty } = {}) {
     const refresh = () => shows.forEach(f => f());
     const tr = h('tr', {}, h('td', { class: 'nw' }, h('b', {}, row.item.part_no)), h('td', {}, itemText(row.item)), cols.map(c => {
       if (c.type === 'show') { const td = h('td', { class: c.cls || '' }); const f = () => td.replaceChildren(...[c.view(row)].flat().filter(x => x !== null && x !== undefined && x !== false)); shows.push(f); f(); return td; }
+      if (c.type === 'el') return h('td', { style: 'min-width:' + (c.width || 150) + 'px' }, c.view(row, changed));
       const i = h('input', { type: c.type === 'date' ? 'date' : 'text', value: row[c.key] ?? '', 'aria-label': c.label + ' ' + row.item.part_no, inputMode: c.type === 'num' ? 'decimal' : undefined, style: 'width:' + (c.width || 110) + 'px' });
       i.addEventListener('input', () => { row[c.key] = i.value; refresh(); changed(); });
       row.inputs = { ...row.inputs, [c.key]: i };
@@ -203,7 +210,15 @@ function fields(defs, data = {}) {
 }
 
 // ---------- 外框與換頁 ----------
-const NAV = [['', '首頁'], ['items', '庫存物料'], ['reqs', '請購'], ['pos', '採購單'], ['docs', '進出庫'], ['orders', '工令'], ['suppliers', '廠商'], ['admin', '管理', () => me.admin]];
+const NAV = [['', '首頁'],
+  '銷售', ['quotes', '報價', () => me.price], ['sos', '客戶訂單'], ['customers', '客戶'],
+  '生產', ['orders', '工令'], ['boms', 'BOM 用料表'], ['shortage', '缺料計算'], ['profit', '工令毛利', () => me.profit],
+  '採購', ['reqs', '請購'], ['pos', '採購單'], ['suppliers', '廠商'],
+  '庫存', ['items', '庫存物料'], ['docs', '進出庫'],
+  '帳款', ['ar', '應收帳款', () => me.price], ['ap', '應付帳款', () => me.cost],
+  '系統', ['admin', '管理', () => me.admin]];
+/** 沒有權限的項目不顯示；底下都沒有項目的標題也不顯示。 */
+const navItems = () => NAV.filter(n => typeof n === 'string' || !n[2] || n[2]()).filter((n, i, a) => typeof n !== 'string' || (a[i + 1] && typeof a[i + 1] !== 'string'));
 
 function showLogin(msg) {
   document.querySelectorAll('dialog').forEach(d => d.close());
@@ -227,7 +242,7 @@ function changePassword() {
 
 function shell() {
   document.getElementById('app').replaceChildren(h('div', { class: 'shell' },
-    h('nav', { class: 'side' }, h('div', { class: 'brand' }, 'ERP 系統', me.company.name && h('div', { class: 'mute sm' }, me.company.name)), NAV.filter(n => !n[2] || n[2]()).map(([k, t]) => h('a', { href: '#/' + k, 'data-k': k }, t)),
+    h('nav', { class: 'side' }, h('div', { class: 'brand' }, 'ERP 系統', me.company.name && h('div', { class: 'mute sm' }, me.company.name)), navItems().map(n => typeof n === 'string' ? h('div', { class: 'grp' }, n) : h('a', { href: '#/' + n[0], 'data-k': n[0] }, n[1])),
       h('div', { class: 'who' }, me.display, h('br'), h('button', { class: 'mini', onclick: changePassword }, '修改密碼'),
         btn('登出', async () => { if (dirty && !confirm('還沒儲存的內容會不見，確定要登出嗎？')) return; await api('/logout', {}); me = null; dirty = false; showLogin(); }, 'mini'))),
     h('div', {}, me.defaultPassword && h('div', { id: 'pw-note', class: 'note no-print top' }, '管理員還在用預設密碼，請盡快更換。 ', btn('修改密碼', changePassword, 'mini')), h('main', { id: 'main' }))));
@@ -250,7 +265,7 @@ async function render() {
   try {
     const page = await (PAGES[parts[0]] || PAGES[''])(parts.slice(1), new URLSearchParams(query || ''));
     if (n !== navSeq) return;   // 等資料時又換了頁
-    main.replaceChildren(...[page].flat().filter(Boolean));
+    main.replaceChildren(...[page].flat(Infinity).filter(Boolean));
     main.className = page.cls || '';
     window.scrollTo(0, 0);
   } catch (e) {

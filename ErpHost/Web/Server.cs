@@ -17,6 +17,7 @@ namespace Erp.Web;
 public record LoginIn(string? Username, string? Password);
 public record PasswordIn(string? Old, string? Password);
 public record ActionIn(string? Action, string? Reason);
+public record ProdSetIn(string? Steps, decimal? Rate);
 public record CompanyIn(string? Name, string? TaxId, string? Phone, string? Address);
 
 /// <summary>
@@ -111,24 +112,27 @@ public sealed class Server(Db db, string logFile) : IAsyncDisposable
         }
         Map("/", "index.html", "text/html; charset=utf-8");
         Map("/app.js", "app.js", "text/javascript; charset=utf-8");
-        Map("/pages.js", "pages.js", "text/javascript; charset=utf-8");
+        foreach (var js in new[] { "pages.js", "sales.js", "make.js", "money.js" }) Map("/" + js, js, "text/javascript; charset=utf-8");
         Map("/style.css", "style.css", "text/css; charset=utf-8");
         Map("/favicon.ico", "favicon.ico", "image/x-icon");
     }
 
-    /// <summary>沒有看成本權限的人，送出前把所有金額欄位（_m 結尾）拿掉。</summary>
-    internal static object? HideCost(object? o) => o switch
+    /// <summary>送出前依權限拿掉金額欄位：_m 結尾的是成本、_p 結尾的是售價。</summary>
+    internal static object? Hide(object? o, bool cost, bool price)
     {
-        Row r => Strip(r),
-        IEnumerable<Row> l => l.Select(Strip).ToList(),
-        _ => o,
-    };
-
-    private static Row Strip(Row r)
-    {
-        var n = new Row();
-        foreach (var (k, v) in r) if (!k.EndsWith("_m")) n[k] = HideCost(v);
-        return n;
+        if (cost && price) return o;
+        return o switch
+        {
+            Row r => Strip(r),
+            IEnumerable<Row> l => l.Select(Strip).ToList(),
+            _ => o,
+        };
+        Row Strip(Row r)
+        {
+            var n = new Row();
+            foreach (var (k, v) in r) if ((cost || !k.EndsWith("_m")) && (price || !k.EndsWith("_p"))) n[k] = Hide(v, cost, price);
+            return n;
+        }
     }
 
     private async Task Handle(HttpContext c, Func<HttpContext, Task<object?>> f)
@@ -182,7 +186,7 @@ public sealed class Server(Db db, string logFile) : IAsyncDisposable
         {
             var u = Need(c);
             var r = db.Read(t => f(t, new Req(u, c)));
-            return Task.FromResult(u.CanSeeCost ? r : HideCost(r));
+            return Task.FromResult(Hide(r, u.CanSeeCost, u.CanSeePrice));
         });
 
         void Post<T>(string path, Func<Tx, Req, T, object?> f) => Map("POST", path, async c =>
@@ -226,6 +230,7 @@ public sealed class Server(Db db, string logFile) : IAsyncDisposable
         {
             id = r.User.Id, username = r.User.Username, display = r.User.Display, admin = r.User.Admin,
             buy = r.User.CanBuy, stock = r.User.CanStock, master = r.User.CanEditMaster, cost = r.User.CanSeeCost,
+            sale = r.User.CanSell, prod = r.User.CanMake, acct = r.User.CanAccount, price = r.User.CanSeePrice, profit = r.User.CanSeeProfit, steps = t.Setting("wo_steps") ?? Production.DefaultSteps,
             today = Tx.Today, company = Company(t), defaultPassword = t.Long("SELECT pw_default FROM users WHERE id=$1", r.User.Id) == 1,
         });
 
@@ -251,6 +256,61 @@ public sealed class Server(Db db, string logFile) : IAsyncDisposable
         Get("/docs", (t, r) => Queries.Docs(t, r["kind"], r["q"], r["from"], r["to"]));
         Get("/docs/{id}", (t, r) => Queries.Doc(t, r.Id));
 
+        // ----- 銷售 -----
+        Get("/customers", (t, r) => Sales.Customers(t, r["q"], r.Flag("inactive")));
+        Post<CustomerIn>("/customers", (t, r, x) => Id(Sales.SaveCustomer(t, r.User, x)));
+        Get("/quotes", (t, r) => { r.User.Need(r.User.CanSeePrice, "業務"); return Sales.Quotes(t, r["status"], r["q"]); });
+        Get("/quotes/{id}", (t, r) => { r.User.Need(r.User.CanSeePrice, "業務"); return Sales.Quote(t, r.Id); });
+        Post<QuoteIn>("/quotes", (t, r, x) => Id(Sales.SaveQuote(t, r.User, x)));
+        Post<ActionIn>("/quotes/{id}/action", (t, r, x) => new { so = Sales.QuoteAction(t, r.User, r.Id, x.Action ?? "", x.Reason) });
+        Get("/sos", (t, r) => Sales.Sos(t, r["status"], r["q"]));
+        Get("/sos/{id}", (t, r) => Sales.So(t, r.Id));
+        Post<SoIn>("/sos", (t, r, x) => Id(Sales.SaveSo(t, r.User, x)));
+        Post<ActionIn>("/sos/{id}/action", (t, r, x) => { Sales.SoAction(t, r.User, r.Id, x.Action ?? "", x.Reason); return null; });
+        Post<MakeIn>("/solines/{id}/make", (t, r, x) => Id(Production.FromOrder(t, r.User, r.Id, x)));
+
+        // ----- BOM 與生產 -----
+        Get("/boms", (t, r) => Bom.List(t, r["q"], r.Flag("old")));
+        Get("/boms/{id}", (t, r) => Bom.Get(t, r.Id));
+        Post<BomIn>("/boms", (t, r, x) => Id(Bom.Save(t, r.User, x)));
+        Post<ActionIn>("/boms/{id}/use", (t, r, _) => { Bom.Use(t, r.User, r.Id); return null; });
+        Post<PartsIn>("/items/match", (t, r, x) => Hide(Bom.Match(t, x.Parts), r.User.CanSeeCost, r.User.CanSeePrice));
+        Get("/shortage", (t, _) => Bom.Shortage(t));
+        Post<MaterialsIn>("/workorders/{id}/materials", (t, r, x) => { Bom.SaveMaterials(t, r.User, r.Id, x.Lines); return null; });
+        Post<LoadBomIn>("/workorders/{id}/loadbom", (t, r, x) => { Bom.Load(t, r.User, r.Id, x); return null; });
+        Post<StepsIn>("/workorders/{id}/steps", (t, r, x) => { Production.SaveSteps(t, r.User, r.Id, x.Lines); return null; });
+        Post<ActionIn>("/steps/{id}/action", (t, r, x) => { Production.SetStep(t, r.User, r.Id, x.Action ?? ""); return null; });
+        Post<LaborIn>("/workorders/{id}/labor", (t, r, x) => Id(Production.AddLabor(t, r.User, r.Id, x)));
+        Post<ActionIn>("/labor/{id}/void", (t, r, _) => { Production.VoidLabor(t, r.User, r.Id); return null; });
+        Post<WoCostIn>("/workorders/{id}/costs", (t, r, x) => Id(Production.AddCost(t, r.User, r.Id, x)));
+        Post<ActionIn>("/wocosts/{id}/void", (t, r, _) => { Production.VoidCost(t, r.User, r.Id); return null; });
+        Get("/profit", (t, r) => { r.User.Need(r.User.CanSeeProfit, "會計"); return Production.Profit(t, r["q"], r["state"]); });
+        Get("/prodset", (t, r) => new Row { ["steps"] = t.Setting("wo_steps") ?? Production.DefaultSteps, ["rate_m"] = Production.Rate(t) });
+        Post<ProdSetIn>("/prodset", (t, r, x) =>
+        {
+            r.User.Need(r.User.Admin, "修改生產設定");
+            if (x.Rate is < 0 or > 100000) throw new Oops("每小時人工成本不對。");
+            t.Setting("wo_steps", Check.Text(x.Steps, 500));
+            t.Setting("labor_rate", x.Rate is { } rate ? Num.Round(rate).ToString(System.Globalization.CultureInfo.InvariantCulture) : "");
+            t.Log(r.User, "修改生產設定", $"人工 {x.Rate} / 小時");
+            return null;
+        });
+
+        // ----- 應收應付（side 是 ar 或 ap）-----
+        static string Side(Req r) { var s = r["side"] ?? ""; Finance.CanView(r.User, s); return s; }
+        Get("/bills", (t, r) => Finance.Bills(t, Side(r), r["q"], r["status"], long.TryParse(r["party"], out var p) ? p : null));
+        Get("/bills/{id}", (t, r) => Finance.Bill(t, r.User, r.Id));
+        Get("/billable", (t, r) => long.TryParse(r["party"], out var p) ? Finance.Open(t, Side(r), p) : Finance.OpenParties(t, Side(r)));
+        Get("/balances", (t, r) => Finance.Balances(t, Side(r)));
+        Get("/payments", (t, r) => Finance.Payments(t, Side(r), r["q"]));
+        Post<BillIn>("/bills", (t, r, x) => Id(Finance.SaveBill(t, r.User, x)));
+        Post<BillIn>("/bills/{id}", (t, r, x) => { Finance.EditBill(t, r.User, r.Id, x); return null; });
+        Post<DepositIn>("/deposits", (t, r, x) => Id(Finance.SaveDeposit(t, r.User, x)));
+        Post<ActionIn>("/bills/{id}/void", (t, r, x) => { Finance.VoidBill(t, r.User, r.Id, x.Reason); return null; });
+        Post<PayIn>("/payments", (t, r, x) => Id(Finance.SavePayment(t, r.User, x)));
+        Post<ActionIn>("/payments/{id}/void", (t, r, x) => { Finance.VoidPayment(t, r.User, r.Id, x.Reason); return null; });
+        Get("/export/bills", (t, r) => { var s = Side(r); return new FileOut($"{(s == "ar" ? "應收" : "應付")}帳款-{Tx.Today}.xlsx", Excel.Bills(t, s, r["from"], r["to"])); });
+
         // ----- 存檔 -----
         Post<ItemIn>("/items", (t, r, x) => Id(Master.SaveItem(t, r.User, x)));
         Post<SupplierIn>("/suppliers", (t, r, x) => Id(Master.SaveSupplier(t, r.User, x)));
@@ -263,7 +323,7 @@ public sealed class Server(Db db, string logFile) : IAsyncDisposable
         Post<ActionIn>("/docs/{id}/void", (t, r, x) => { Stock.Void(t, r.User, r.Id, x.Reason); return null; });
 
         // ----- 管理 -----
-        Get("/users", (t, r) => { r.User.Need(r.User.Admin, "管理帳號"); return t.Rows("SELECT id,username,display,is_admin,is_buy,is_stock,active FROM users ORDER BY active DESC,username"); });
+        Get("/users", (t, r) => { r.User.Need(r.User.Admin, "管理帳號"); return t.Rows("SELECT id,username,display,is_admin,is_buy,is_stock,is_sale,is_prod,is_acct,active FROM users ORDER BY active DESC,username"); });
         Post<UserIn>("/users", (t, r, x) => Id(Accounts.Save(t, r.User, x)));
         Get("/audit", (t, r) => { r.User.Need(r.User.Admin, "查看操作紀錄"); return Queries.Audit(t, r["q"]); });
         Post<CompanyIn>("/company", (t, r, x) =>

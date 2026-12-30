@@ -11,7 +11,8 @@ public class Oops(string message, int status = 400) : Exception(message)
 
 /// <summary>
 /// SQLite 沒有十進位小數型別，用浮點數存金額會有誤差，所以一律存成整數：
-/// 欄位名稱結尾 _q 是數量（×1000，小數 3 位）、_m 是金額或單價（×10000，小數 4 位）。
+/// 欄位名稱結尾 _q 是數量（×1000，小數 3 位）、_m 是成本類的金額（×10000，小數 4 位）、
+/// _p 是售價類的金額（同樣 ×10000）。成本與售價分開命名，送出前才能依權限分別拿掉。
 /// 讀出來時由 <see cref="Tx.Rows"/> 依欄位名稱自動換回 decimal。
 /// </summary>
 public static class Num
@@ -128,7 +129,7 @@ public class Tx(SqliteConnection conn, SqliteTransaction tran)
                 var name = r.GetName(i);
                 object? v = r.IsDBNull(i) ? null : r.GetValue(i);
                 if (v is not null && name.EndsWith("_q")) v = Convert.ToInt64(v) / 1000m;
-                else if (v is not null && name.EndsWith("_m")) v = Convert.ToInt64(v) / 10000m;
+                else if (v is not null && (name.EndsWith("_m") || name.EndsWith("_p"))) v = Convert.ToInt64(v) / 10000m;
                 row[name] = v;
             }
             list.Add(row);
@@ -176,12 +177,18 @@ public class Tx(SqliteConnection conn, SqliteTransaction tran)
 }
 
 /// <summary>登入的使用者。沒有勾任何權限的是一般使用者：可以查庫存、開請購單，看不到單價與成本。</summary>
-public record User(long Id, string Username, string Display, bool Admin, bool Buy, bool Stock)
+public record User(long Id, string Username, string Display, bool Admin, bool Buy, bool Stock, bool Sale = false, bool Prod = false, bool Acct = false)
 {
     public bool CanBuy => Admin || Buy;
     public bool CanStock => Admin || Stock;
-    public bool CanEditMaster => Admin || Buy || Stock;
-    public bool CanSeeCost => Admin || Buy;
+    public bool CanSell => Admin || Sale;
+    public bool CanMake => Admin || Prod;
+    public bool CanAccount => Admin || Acct;
+    public bool CanEditMaster => Admin || Buy || Stock || Prod;
+    public bool CanSeeCost => Admin || Buy || Acct;
+    public bool CanSeePrice => Admin || Sale || Acct;
+    /// <summary>毛利要同時知道成本和售價。</summary>
+    public bool CanSeeProfit => CanSeeCost && CanSeePrice;
 
     public static readonly User System = new(0, "system", "系統", true, true, true);
 

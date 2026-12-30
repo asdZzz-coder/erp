@@ -3,7 +3,7 @@ using Erp.Data;
 namespace Erp.Core;
 
 /// <summary>
-/// 會動到庫存的單據：進貨、廠商退貨、出料、退料、盤點、期初。過帳後不能修改，寫錯就作廢重開。
+/// 會動到庫存的單據：進貨、廠商退貨、出料、退料、盤點、期初、完工入庫、出貨、銷貨退回。過帳後不能修改，寫錯就作廢重開。
 /// 成本用移動平均：進貨加上實際金額，出庫依當時的平均成本扣掉。
 /// </summary>
 public static class Stock
@@ -16,19 +16,22 @@ public static class Stock
         ["return"] = ("退料", "RT"),
         ["count"] = ("盤點", "CT"),
         ["opening"] = ("期初", "OP"),
+        ["finish"] = ("完工入庫", "FG"),
+        ["ship"] = ("出貨", "SH"),
+        ["sale_return"] = ("銷貨退回", "CR"),
     };
 
     public static long Post(Tx t, User u, DocIn x)
     {
         var kind = x.Kind ?? "";
         if (!Kinds.TryGetValue(kind, out var k) || kind == "opening") throw new Oops("單據種類不對。");
-        u.Need(u.CanStock, "倉管");
+        u.Need(CanPost(u, kind), "倉管");
         if (Existing(t, "docs", x.Key) is { } done) return done;
 
         var date = Check.DocDate(x.Date);
         var lines = Check.Lines(x.Lines);
         var note = Check.Text(x.Note, 500);
-        long? poId = null, woId = null;
+        long? poId = null, woId = null, soId = null;
 
         if (kind is "receipt" or "supplier_return")
         {
@@ -37,26 +40,36 @@ public static class Stock
             if (kind == "supplier_return" && x.Replace && po.S("status") is "closed") throw new Oops($"採購單 {po.S("no")} 已經提前結案，補的貨進不來，請改選「不補貨」。");
             poId = po.L("id");
         }
+        else if (kind is "ship" or "sale_return")
+        {
+            var so = t.One("SELECT * FROM sos WHERE id=$1", x.SoId) ?? throw new Oops("請選客戶訂單。");
+            if (kind == "ship" && so.S("status") is not ("ordered" or "partial")) throw new Oops($"訂單 {so.S("no")} 目前不能出貨（還沒確認，或已經出完、結案、取消）。");
+            if (kind == "sale_return" && x.Replace && so.S("status") is "closed") throw new Oops($"訂單 {so.S("no")} 已經提前結案，不能再補出貨，請改選「不補貨」。");
+            soId = so.L("id");
+        }
         else if (x.WorkOrderId is not null)
         {
             if (kind == "count") throw new Oops("盤點不用選工令。");
             var wo = t.One("SELECT * FROM work_orders WHERE id=$1", x.WorkOrderId) ?? throw new Oops("找不到這張工令。");
-            if (kind == "issue" && wo.L("closed") == 1) throw new Oops($"工令 {wo.S("no")} 已經結案，不能再出料。");
+            if (kind is "issue" or "finish" && wo.L("closed") == 1) throw new Oops($"工令 {wo.S("no")} 已經結案，不能再{k.Name}。");
+            if (kind == "finish" && (lines.Count != 1 || lines[0].ItemId != wo.LN("product_id"))) throw new Oops("完工入庫的料號要和工令的成品一樣。");
             woId = wo.L("id");
         }
         else if (kind == "return") throw new Oops("退料請選當初出料的工令。");
+        else if (kind == "finish") throw new Oops("請選工令。");
         else if (kind == "issue" && note.Length == 0) throw new Oops("沒有選工令的出料，請在備註寫用途。");
 
         if (kind == "count" && lines.GroupBy(l => l.ItemId).FirstOrDefault(g => g.Count() > 1) is { } dup)
             throw new Oops($"盤點單裡 {Item(t, dup.Key).S("part_no")} 重複了。");
 
         var no = t.NextNo("docs", k.Prefix, date);
-        var doc = t.Insert("INSERT INTO docs(no,kind,date,po_id,work_order_id,replace,ref_no,person,note,created_by,created_at,req_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
-            no, kind, date, poId, woId, kind == "supplier_return" && x.Replace ? 1 : 0, Check.Text(x.RefNo, 100), Check.Text(x.Person, 50), note, u.Id, Tx.Now, KeyOf(x.Key));
+        var doc = t.Insert("INSERT INTO docs(no,kind,date,po_id,work_order_id,replace,ref_no,person,note,created_by,created_at,req_key,so_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+            no, kind, date, poId, woId, kind is "supplier_return" or "sale_return" && x.Replace ? 1 : 0, Check.Text(x.RefNo, 100), Check.Text(x.Person, 50), note, u.Id, Tx.Now, KeyOf(x.Key), soId);
 
         foreach (var l in lines)
         {
             var item = Item(t, l.ItemId);
+            if (item.L("nostock") == 1 && kind is "issue" or "return" or "count" or "finish") throw new Oops($"{item.S("part_no")} 設定為不計庫存，不能{k.Name}。");
             switch (kind)
             {
                 case "receipt": Receive(t, doc, poId!.Value, item, l); break;
@@ -72,12 +85,61 @@ public static class Stock
                     Move(t, doc, date, item, l.Qty, Math.Max(0, back), l.Note);
                     break;
                 case "count": Count(t, doc, date, item, l); break;
+                case "ship": Ship(t, doc, date, soId!.Value, item, l); break;
+                case "sale_return": TakeBack(t, doc, date, soId!.Value, item, l, x.Replace); break;
+                case "finish": Finish(t, doc, date, woId!.Value, item, l); break;
             }
         }
         if (poId is not null) Purchase.RefreshStatus(t, poId.Value);
+        if (soId is not null) Sales.RefreshStatus(t, soId.Value);
         t.Log(u, "過帳" + k.Name, no, $"{lines.Count} 項");
         return doc;
     }
+
+    /// <summary>完工入庫由生管或倉管做，其他都是倉管。</summary>
+    private static bool CanPost(User u, string kind) => u.CanStock || (kind == "finish" && u.CanMake);
+
+    private static void Ship(Tx t, long doc, string date, long soId, Row item, DocLineIn l)
+    {
+        Check.Positive(l.Qty);
+        var sl = SoLine(t, soId, item, l);
+        var left = sl.D("qty_q") - sl.D("shipped_q");
+        if (l.Qty > left) throw new Oops($"{item.S("part_no")} 這張訂單只剩 {Fmt(left)} 還沒出，不能出 {Fmt(l.Qty)}。");
+        t.Exec("UPDATE so_lines SET shipped_q=shipped_q+$1 WHERE id=$2", Num.Q(l.Qty), sl.L("id"));
+        Move(t, doc, date, item, -l.Qty, null, l.Note, soLine: sl.L("id"));
+    }
+
+    private static void TakeBack(Tx t, long doc, string date, long soId, Row item, DocLineIn l, bool replace)
+    {
+        Check.Positive(l.Qty);
+        var sl = SoLine(t, soId, item, l);
+        var max = sl.D("shipped_q") - Returned(t, "so_line_id", sl.L("id"));
+        if (l.Qty > max) throw new Oops($"{item.S("part_no")} 這張訂單只剩 {Fmt(max)} 可以退，不能退 {Fmt(l.Qty)}。");
+        if (replace) t.Exec("UPDATE so_lines SET shipped_q=shipped_q-$1 WHERE id=$2", Num.Q(l.Qty), sl.L("id"));
+        // 依出貨時的成本退回（扣掉之前已經退的）
+        var o = t.One("SELECT -ifnull(sum(l.qty_q),0) AS n_q,-ifnull(sum(l.value_m),0) AS v_m FROM doc_lines l JOIN docs d ON d.id=l.doc_id WHERE l.so_line_id=$1 AND d.voided_at IS NULL", sl.L("id"))!;
+        var value = o.D("n_q") > 0 ? Math.Max(0, l.Qty == o.D("n_q") ? o.D("v_m") : Num.Round(o.D("v_m") * l.Qty / o.D("n_q"))) : 0;
+        Move(t, doc, date, item, l.Qty, value, l.Note, soLine: sl.L("id"));
+    }
+
+    /// <summary>完工入庫：把這張工令到目前為止的成本，依台數分攤到成品庫存。</summary>
+    private static void Finish(Tx t, long doc, string date, long woId, Row item, DocLineIn l)
+    {
+        Check.Positive(l.Qty);
+        var wo = t.One("SELECT * FROM work_orders WHERE id=$1", woId)!;
+        var left = wo.L("machines") - wo.D("finished_q");
+        if (l.Qty > left) throw new Oops($"工令 {wo.S("no")} 只剩 {Fmt(left)} 台還沒完工，不能入庫 {Fmt(l.Qty)}。");
+        var open = Production.Cost(t, woId).D("total_m") - Production.Capitalized(t, woId);
+        Move(t, doc, date, item, l.Qty, Math.Max(0, l.Qty == left ? open : Num.Round(open * l.Qty / left)), l.Note);
+        t.Exec("UPDATE work_orders SET finished_q=finished_q+$1 WHERE id=$2", Num.Q(l.Qty), woId);
+    }
+
+    /// <summary>不補貨的退貨數量。這種退貨不會改「已到／已出數量」，要另外扣掉，才不會同一批貨退兩次。</summary>
+    private static decimal Returned(Tx t, string column, long lineId) =>
+        t.One($"SELECT ifnull(sum(abs(l.qty_q)),0) AS n_q FROM doc_lines l JOIN docs d ON d.id=l.doc_id WHERE l.{column}=$1 AND d.kind IN ('supplier_return','sale_return') AND d.replace=0 AND d.voided_at IS NULL", lineId)!.D("n_q");
+
+    private static Row SoLine(Tx t, long soId, Row item, DocLineIn l) =>
+        t.One("SELECT * FROM so_lines WHERE id=$1 AND so_id=$2 AND item_id=$3", l.SoLineId, soId, item.L("id")) ?? throw new Oops($"{item.S("part_no")} 不在這張訂單上。");
 
     private static void Receive(Tx t, long doc, long poId, Row item, DocLineIn l)
     {
@@ -95,12 +157,11 @@ public static class Stock
     {
         Check.Positive(l.Qty);
         var pl = PoLine(t, poId, item, l);
-        // 不補貨的退貨不會改「已到數量」，要另外扣掉，才不會同一批貨退兩次
-        var returned = t.One("SELECT ifnull(sum(-l.qty_q),0) AS n_q FROM doc_lines l JOIN docs d ON d.id=l.doc_id WHERE l.po_line_id=$1 AND d.kind='supplier_return' AND d.replace=0 AND d.voided_at IS NULL", pl.L("id"))!.D("n_q");
-        var max = pl.D("received_q") - returned;
+        var max = pl.D("received_q") - Returned(t, "po_line_id", pl.L("id"));
         if (l.Qty > max) throw new Oops($"{item.S("part_no")} 這張採購單只剩 {Fmt(max)} 可以退，不能退 {Fmt(l.Qty)}。");
         if (replace) t.Exec("UPDATE po_lines SET received_q=received_q-$1 WHERE id=$2", Num.Q(l.Qty), pl.L("id"));
-        Move(t, doc, DateOf(t, doc), item, -l.Qty, null, l.Note, pl.L("id"));
+        // 不計庫存的（加工費）沒有平均成本，依採購單價沖回
+        Move(t, doc, DateOf(t, doc), item, -l.Qty, item.L("nostock") == 1 ? -Num.Round(l.Qty * pl.D("price_m")) : null, l.Note, pl.L("id"));
     }
 
     private static void Count(Tx t, long doc, string date, Row item, DocLineIn l)
@@ -132,11 +193,13 @@ public static class Stock
     /// <summary>作廢：每一筆異動再記一筆相反的，原本的單據和紀錄都留著。</summary>
     public static void Void(Tx t, User u, long docId, string? reason)
     {
-        u.Need(u.CanStock, "倉管");
         var doc = t.One("SELECT * FROM docs WHERE id=$1", docId) ?? throw new Oops("找不到這張單據。", 404);
+        u.Need(CanPost(u, doc.S("kind")), "倉管");
         if (doc["voided_at"] is not null) throw new Oops("這張單據已經作廢了。", 409);
         var why = Check.Must(reason, "作廢原因", 200);
         var kind = doc.S("kind");
+        if (t.One("SELECT b.no FROM bill_lines bl JOIN bills b ON b.id=bl.bill_id JOIN doc_lines l ON l.id=bl.doc_line_id WHERE l.doc_id=$1 AND b.voided_at IS NULL", docId) is { } billed)
+            throw new Oops($"這張單據已經列入帳單 {billed.S("no")}，請先作廢那張帳單。");
 
         foreach (var l in t.Rows("SELECT * FROM doc_lines WHERE doc_id=$1 ORDER BY id DESC", docId))
         {
@@ -148,28 +211,39 @@ public static class Stock
                 var after = pl.D("received_q") - qty;
                 if (after < 0) throw new Oops($"{item.S("part_no")} 之後有退貨給廠商，請先作廢那張退貨單。");
                 if (after > pl.D("qty_q")) throw new Oops($"{item.S("part_no")} 補的貨已經進來了，請先作廢後來的進貨單。");
-                var kept = t.One("SELECT ifnull(sum(-l.qty_q),0) AS n_q FROM doc_lines l JOIN docs d ON d.id=l.doc_id WHERE l.po_line_id=$1 AND d.kind='supplier_return' AND d.replace=0 AND d.voided_at IS NULL", plId)!.D("n_q");
-                if (after < kept) throw new Oops($"{item.S("part_no")} 之後有退貨給廠商，請先作廢那張退貨單。");
+                if (after < Returned(t, "po_line_id", plId)) throw new Oops($"{item.S("part_no")} 之後有退貨給廠商，請先作廢那張退貨單。");
                 t.Exec("UPDATE po_lines SET received_q=$1 WHERE id=$2", Num.Q(after), plId);
             }
-            if (qty != 0) Apply(t, docId, l.L("id"), Tx.Today, item, -qty, -l.D("value_m"), true);
+            // 出貨的 qty 是負的：作廢出貨會減少已出數量，作廢會補貨的退回則加回來
+            if (l.LN("so_line_id") is { } slId && (kind == "ship" || doc.L("replace") == 1))
+            {
+                var sl = t.One("SELECT * FROM so_lines WHERE id=$1", slId)!;
+                var after = sl.D("shipped_q") + qty;
+                if (after < 0 || after < Returned(t, "so_line_id", slId)) throw new Oops($"{item.S("part_no")} 之後有客戶退回，請先作廢那張退回單。");
+                if (after > sl.D("qty_q")) throw new Oops($"{item.S("part_no")} 已經補出貨了，請先作廢後來的出貨單。");
+                t.Exec("UPDATE so_lines SET shipped_q=$1 WHERE id=$2", Num.Q(after), slId);
+            }
+            if (kind == "finish") t.Exec("UPDATE work_orders SET finished_q=finished_q-$1 WHERE id=$2", Num.Q(qty), doc.L("work_order_id"));
+            if (qty != 0 && item.L("nostock") == 0) Apply(t, docId, l.L("id"), Tx.Today, item, -qty, -l.D("value_m"), true);
         }
         t.Exec("UPDATE docs SET voided_by=$1,voided_at=$2,void_reason=$3 WHERE id=$4", u.Id, Tx.Now, why, docId);
 
         if (kind == "issue" && doc.LN("work_order_id") is { } wo && Master.Usage(t, wo).FirstOrDefault(r => r.D("qty_q") < 0) is { } neg)
             throw new Oops($"{neg.S("part_no")} 之後有退料，請先作廢那張退料單。");
         if (doc.LN("po_id") is { } po) Purchase.RefreshStatus(t, po);
+        if (doc.LN("so_id") is { } so) Sales.RefreshStatus(t, so);
         t.Log(u, "作廢" + Kinds[kind].Name, doc.S("no"), why);
     }
 
     // ---------- 記帳 ----------
 
-    private static void Move(Tx t, long doc, string date, Row item, decimal qty, decimal? value, string? note, long? poLine = null, decimal rejected = 0, decimal? counted = null)
+    private static void Move(Tx t, long doc, string date, Row item, decimal qty, decimal? value, string? note, long? poLine = null, decimal rejected = 0, decimal? counted = null, long? soLine = null)
     {
-        var line = t.Insert("INSERT INTO doc_lines(doc_id,item_id,po_line_id,qty_q,rejected_q,book_q,counted_q,note) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-            doc, item.L("id"), poLine, Num.Q(qty), Num.Q(rejected), counted is null ? null : Num.Q(item.D("stock_q")), counted is null ? null : Num.Q(counted.Value), Check.Text(note));
+        var line = t.Insert("INSERT INTO doc_lines(doc_id,item_id,po_line_id,qty_q,rejected_q,book_q,counted_q,note,so_line_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            doc, item.L("id"), poLine, Num.Q(qty), Num.Q(rejected), counted is null ? null : Num.Q(item.D("stock_q")), counted is null ? null : Num.Q(counted.Value), Check.Text(note), soLine);
         if (qty == 0) return;
-        var v = Apply(t, doc, line, date, item, qty, value, false);
+        // 不計庫存的項目（加工費、維修費）只記金額，不動庫存
+        var v = item.L("nostock") == 1 ? value ?? 0 : Apply(t, doc, line, date, item, qty, value, false);
         t.Exec("UPDATE doc_lines SET value_m=$1 WHERE id=$2", Num.M(v), line);
     }
 

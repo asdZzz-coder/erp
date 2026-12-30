@@ -9,7 +9,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>ErpSystem</AssemblyName>
     <RootNamespace>Erp.Client</RootNamespace>
-    <Version>0.2.1</Version>
+    <Version>0.3.0</Version>
     <StartupObject>Erp.Client.Program</StartupObject>
     <ApplicationIcon>..\ErpHost\Assets\app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en;zh-Hant</SatelliteResourceLanguages>
